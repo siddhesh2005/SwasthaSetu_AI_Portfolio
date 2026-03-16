@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SwasthaSetu</title>
+    <script>
+      (function () {
+        var resizeObserverErrRE1 = /ResizeObserver loop completed with undelivered notifications\.?/;
+        var resizeObserverErrRE2 = /ResizeObserver loop limit exceeded\.?/;
+        var errorHandler = function (error) {
+          if (resizeObserverErrRE1.test(error.message) || resizeObserverErrRE2.test(error.message)) {
+            error.stopImmediatePropagation();
+          }
+        };
+        window.addEventListener("error", errorHandler);
+        window.addEventListener("unhandledrejection", function (event) {
+          if (resizeObserverErrRE1.test(event.reason) || resizeObserverErrRE2.test(event.reason)) {
+            event.stopImmediatePropagation();
+          }
+        });
+      })();
+    </script>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/App.tsx"></script>
+  </body>
+</html>
