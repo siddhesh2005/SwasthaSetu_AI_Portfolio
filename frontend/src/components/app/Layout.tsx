@@ -106,23 +106,21 @@ export const AppLayout: React.FC = () => {
   const firstDoctorId = doctors[0]?.id;
 
   // Original navigation menu - keeping exact same logic and routes
+  const doctorMenu = [
+    { to: "/doctor", label: "Dashboard", icon: LayoutDashboard },
+    { to: "/doctor/patients", label: "Patients", icon: Users },
+    { to: "/doctor/generator/recipes", label: "Recipes", icon: ChefHat },
+    { to: "/doctor/messages", label: "Messages", icon: MessageCircle },
+    { to: "/doctor/profile", label: "Profile", icon: UserIcon },
+  ];
+
+  // If doctor is unverified, only show the Profile link
+  const filteredDoctorMenu = currentUser?.verified 
+    ? doctorMenu 
+    : doctorMenu.filter(item => item.to === "/doctor/profile");
+
   const menu = isDoctor
-    ? [
-      { to: "/doctor", label: "Dashboard", icon: LayoutDashboard },
-      { to: "/doctor/patients", label: "Patients", icon: Users },
-      {
-        to: "/doctor/generator/diet",
-        label: "Diet Plans",
-        icon: Salad,
-      },
-      {
-        to: "/doctor/generator/recipes",
-        label: "Recipes",
-        icon: ChefHat,
-      },
-      { to: "/doctor/messages", label: "Messages", icon: MessageCircle },
-      { to: "/doctor/profile", label: "Profile", icon: UserIcon },
-    ]
+    ? filteredDoctorMenu
     : [
       { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { to: "/tracking", label: "Health Tracking", icon: BarChart3 },

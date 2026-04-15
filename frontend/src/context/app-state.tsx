@@ -22,6 +22,7 @@ export type Progress = {
   waterGoalMl: number;
   mealsPlanned: number;
   mealsTaken: number;
+  lastUpdated?: string;
 };
 
 export type Meal = {
@@ -31,10 +32,20 @@ export type Meal = {
   properties: string[];
 };
 
-export type DietPlan = {
+export type DietHistoryItem = {
+  _id: string;
+  patientId: string;
   date: string;
+  foodName: string;
+  calories: number;
+  protein?: number;
+  carbs?: number;
+  fat?: number;
+  vitamins?: string[];
+  ayurvedicProperties?: string[];
+  mealType?: string;
+  quantity?: number;
   notes?: string;
-  meals: Meal[];
 };
 
 export type Doctor = {
@@ -78,6 +89,12 @@ export type PatientProfile = {
   digestion: "Poor" | "Normal" | "Strong" | string | null;
   emergencyContact: string;
   notes: string;
+  breakfastTime?: string;
+  lunchTime?: string;
+  snacksTime?: string;
+  dinnerTime?: string;
+  whatsappNumber?: string;
+  enableWhatsAppReminders?: boolean;
   documents?: { name: string; url: string; type?: "pdf" | "image" }[];
 };
 
@@ -201,6 +218,10 @@ export type AppState = {
   setProgress: (p: Progress) => void;
   dietPlan: DietPlan | null;
   setDietPlan: (p: DietPlan | null) => void;
+  dietHistory: DietHistoryItem[];
+  setDietHistory: (h: DietHistoryItem[]) => void;
+  waterHistory: WaterHistoryItem[];
+  setWaterHistory: (h: WaterHistoryItem[]) => void;
   doctors: Doctor[];
   requests: ConsultRequest[];
   setRequests: React.Dispatch<React.SetStateAction<ConsultRequest[]>>;
@@ -254,21 +275,50 @@ function makePlan(
 export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(() =>
-    load<User | null>("app:currentUser", null),
-  );
-  const [progress, setProgress] = useState<Progress>(() =>
-    load<Progress>("app:progress", {
+  const [currentUser, setCurrentUser] = useState<User | null>(() => {
+    const loaded = load<User | null>("app:currentUser", null);
+    console.log("[DEBUG FRONTEND] Initializing AppState. CurrentUser from localStorage:", loaded);
+    return loaded;
+  });
+  const [progress, setProgress] = useState<Progress>(() => {
+    const todayStr = new Date().toDateString();
+    const loaded = load<Progress>("app:progress", {
       waterMl: 0,
       waterGoalMl: 2500,
-      mealsPlanned: 3,
+      mealsPlanned: 4,
       mealsTaken: 0,
-    }),
-  );
+      lastUpdated: todayStr,
+    });
+    
+    // Ensure 4 meals planned
+    if (loaded.mealsPlanned !== 4) {
+      loaded.mealsPlanned = 4;
+    }
+    
+    // Reset if it's a new day
+    if (loaded.lastUpdated !== todayStr) {
+      loaded.waterMl = 0;
+      loaded.mealsTaken = 0;
+      loaded.lastUpdated = todayStr;
+    }
+    
+    // Enforce 4 meals
+    if (loaded.mealsPlanned !== 4) {
+      loaded.mealsPlanned = 4;
+    }
+    
+    return loaded;
+  });
   const [dietPlan, setDietPlan] = useState<DietPlan | null>(() =>
     load<DietPlan | null>("app:dietPlan", null),
   );
-  const [doctors] = useState<Doctor[]>([
+  const [dietHistory, setDietHistory] = useState<DietHistoryItem[]>(() =>
+    load<DietHistoryItem[]>("app:dietHistory", []),
+  );
+  const [waterHistory, setWaterHistory] = useState<WaterHistoryItem[]>(() =>
+    load<WaterHistoryItem[]>("app:waterHistory", []),
+  );
+  const [doctors, setDoctors] = useState<Doctor[]>([
     {
       id: "d0",
       name: "Dr. Victor Doom",
@@ -294,6 +344,32 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({
       rating: 4.8,
     },
   ]);
+
+  // Fetch real doctors from backend
+  useEffect(() => {
+    const fetchDoctors = async () => {
+      try {
+        const response = await fetch("http://localhost:8000/api/doctors/top-rated?limit=10");
+        if (response.ok) {
+          const data = await response.json();
+          if (data.data && Array.isArray(data.data)) {
+            const transformedDoctors: Doctor[] = data.data.map((doc: any) => ({
+              id: doc._id,
+              name: doc.name,
+              specialty: doc.specialty || "General Medicine",
+              rating: doc.rating || 4.5,
+            }));
+            setDoctors(transformedDoctors);
+          }
+        }
+      } catch (error) {
+        console.log("Using fallback doctors - API not available:", error);
+        // Keep using fallback doctors if API is not available
+      }
+    };
+
+    fetchDoctors();
+  }, []);
 
   const [requests, setRequests] = useState<ConsultRequest[]>(() => {
     const loaded = load<ConsultRequest[]>("app:requests", []);
@@ -459,12 +535,65 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({
     Record<string, ChatMessage[]>
   >(() => load<Record<string, ChatMessage[]>>("app:conversations", {}));
 
-  useEffect(() => save("app:currentUser", currentUser), [currentUser]);
+  useEffect(() => {
+    console.log("[DEBUG FRONTEND] Saving currentUser to localStorage:", currentUser);
+    save("app:currentUser", currentUser);
+  }, [currentUser]);
   useEffect(() => save("app:progress", progress), [progress]);
   useEffect(() => save("app:dietPlan", dietPlan), [dietPlan]);
+  useEffect(() => save("app:dietHistory", dietHistory), [dietHistory]);
+  useEffect(() => save("app:waterHistory", waterHistory), [waterHistory]);
   useEffect(() => save("app:requests", requests), [requests]);
   useEffect(() => save("app:notifications", notifications), [notifications]);
   useEffect(() => save("app:conversations", conversations), [conversations]);
+
+  useEffect(() => {
+    const fetchPatientData = async () => {
+      if (!currentUser || currentUser.role !== "patient") return;
+
+      try {
+        // Fetch diet plan
+        const planResponse = await fetch(`/api/patients/${currentUser.id}/diet-plan`);
+        if (planResponse.ok) {
+          const data = await planResponse.json();
+          const planItems = Array.isArray(data.dietPlan) ? data.dietPlan : [];
+
+          if (planItems.length === 0) {
+            setDietPlan(null);
+          } else {
+            const formattedPlan = {
+              date: new Date().toISOString().slice(0, 10),
+              meals: planItems.map((item: any) => ({
+                time: item.time,
+                name: item.name,
+                calories: item.calories,
+                properties: item.properties || [],
+              })),
+            };
+            setDietPlan(formattedPlan);
+          }
+        }
+
+        // Fetch diet history
+        const historyResponse = await fetch(`/api/diet-history/${currentUser.id}`);
+        if (historyResponse.ok) {
+          const historyData = await historyResponse.json();
+          setDietHistory(historyData || []);
+        }
+
+        // Fetch water history
+        const waterResponse = await fetch(`/api/water-history/${currentUser.id}`);
+        if (waterResponse.ok) {
+          const waterData = await waterResponse.json();
+          setWaterHistory(waterData || []);
+        }
+      } catch (error) {
+        console.error("Failed to fetch patient data:", error);
+      }
+    };
+
+    fetchPatientData();
+  }, [currentUser]);
 
   const getUserProfileKey = () =>
     `app:userProfile:${currentUser?.id || "anon"}`;
@@ -550,27 +679,142 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({
   const markNotificationRead = (id: string) =>
     setNotifications((prev) => prev.filter((x) => x.id !== id));
 
-  const updateWater = (deltaMl: number) => {
+  const updateWater = async (deltaMl: number) => {
+    // Standard update
     setProgress((p) => ({
       ...p,
       waterMl: Math.max(0, Math.min(p.waterGoalMl, p.waterMl + deltaMl)),
     }));
+
     addNotification({
       type: "water",
       title: "Hydration logged",
       message: `+${deltaMl}ml water added.`,
     });
+
+    if (currentUser?.id) {
+      try {
+        const payload = {
+          patientId: currentUser.id,
+          amountMl: deltaMl,
+          date: new Date().toISOString()
+        };
+
+        const response = await fetch("/api/water-history", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        if (response.ok) {
+          const freshDataResponse = await fetch(`/api/water-history/${currentUser.id}`);
+          if (freshDataResponse.ok) {
+            const history = await freshDataResponse.json();
+            setWaterHistory(history);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to persist water intake", err);
+      }
+    }
   };
-  const markMealTaken = () => {
+
+  // Keep progress.waterMl in sync with waterHistory for the current day
+  useEffect(() => {
+    if (!waterHistory || waterHistory.length === 0) return;
+    
+    const today = new Date().toDateString();
+    const todayWater = waterHistory
+      .filter(item => new Date(item.date).toDateString() === today)
+      .reduce((sum, item) => sum + item.amountMl, 0);
+      
+    setProgress(prev => {
+      if (prev.waterMl === todayWater) return prev;
+      return { ...prev, waterMl: todayWater };
+    });
+  }, [waterHistory]);
+
+  // Keep progress.mealsTaken in sync with dietHistory for the current day
+  useEffect(() => {
+    if (!dietHistory) return;
+    
+    const today = new Date().toDateString();
+    const todayMealsCount = dietHistory.filter(item => new Date(item.date).toDateString() === today).length;
+      
+    setProgress(prev => {
+      if (prev.mealsTaken === todayMealsCount) return prev;
+      return { ...prev, mealsTaken: todayMealsCount };
+    });
+  }, [dietHistory]);
+
+  const markMealTaken = async () => {
+    const currentTaken = progress.mealsTaken;
+    if (currentTaken >= progress.mealsPlanned) {
+      addNotification({
+        type: "info",
+        title: "All meals recorded",
+        message: "You have already recorded all meals for today.",
+      });
+      return;
+    }
+
+    const nextMealsTaken = currentTaken + 1;
+    const mealDisplayNames = ["Breakfast", "Lunch", "Snacks", "Dinner"];
+    const mealTypes = ["breakfast", "lunch", "snack", "dinner"];
+    const typeOfMeal = mealDisplayNames[currentTaken];
+    const enumType = mealTypes[currentTaken];
+
     setProgress((p) => ({
       ...p,
-      mealsTaken: Math.min(p.mealsPlanned, p.mealsTaken + 1),
+      mealsTaken: nextMealsTaken,
+      mealsPlanned: 4, // Reinforce 4
     }));
+
     addNotification({
       type: "diet",
       title: "Meal recorded",
-      message: "Marked one meal as taken.",
+      message: `Marked ${typeOfMeal} as taken.`,
     });
+
+    if (currentUser?.id) {
+      try {
+        const mealData = {
+          patientId: currentUser.id,
+          foodName: `Daily ${typeOfMeal}`,
+          mealType: enumType,
+          quantity: "1 serving",
+          nutrients: { calories: 0 }
+        };
+
+        const response = await fetch("/api/diet-history", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(mealData),
+        });
+
+        if (response.ok) {
+          const fetchRes = await fetch(`/api/diet-history/${currentUser.id}`);
+          if (fetchRes.ok) {
+            const data = await fetchRes.json();
+            setDietHistory(Array.isArray(data) ? data : []);
+            return;
+          }
+        }
+      } catch (err) {
+        console.error("Failed to save meal remotely", err);
+      }
+    }
+    
+    // Fallback if no user or remote failed
+    const mockItem: DietHistoryItem = {
+      _id: `mock_${Date.now()}`,
+      patientId: currentUser?.id || "anon",
+      date: new Date().toISOString(),
+      foodName: `Daily ${typeOfMeal}`,
+      calories: 0,
+      mealType: typeOfMeal, // Can keep display name for the mock UI
+    };
+    setDietHistory(prev => [mockItem, ...prev]);
   };
 
   const generateMockPlan = (overrides?: Partial<DietPlan>): DietPlan => {
@@ -638,6 +882,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({
       setProgress,
       dietPlan,
       setDietPlan,
+      dietHistory,
+      setDietHistory,
+      waterHistory,
+      setWaterHistory,
       doctors,
       requests,
       setRequests,

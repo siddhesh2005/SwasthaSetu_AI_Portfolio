@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, AlertCircle, CheckCircle2 } from "lucide-react";
 
 export default function DoctorProfile() {
   const { currentUser, doctorProfile, setDoctorProfile } = useAppState();
@@ -62,15 +62,35 @@ export default function DoctorProfile() {
 
   return (
     <div className="space-y-4 p-2 sm:p-4">
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          className="gap-2"
-          onClick={() => navigate("/doctor")}
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Doctor Dashboard
-        </Button>
-      </div>
+      {!currentUser.verified ? (
+        <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-6 rounded-r-md flex items-start gap-4">
+          <AlertCircle className="h-6 w-6 text-yellow-600 mt-0.5" />
+          <div>
+            <h3 className="text-yellow-800 font-semibold mb-1">Your account is pending verification</h3>
+            <p className="text-yellow-700 text-sm">
+              You cannot access the patient dashboard or consult patients until our team manually verifies your medical license. This usually takes 24-48 hours.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            className="gap-2"
+            onClick={() => navigate("/doctor")}
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Doctor Dashboard
+          </Button>
+        </div>
+      )}
+
+      {currentUser.verified && (
+        <div className="flex items-center gap-2 px-1 mb-2">
+          <CheckCircle2 className="h-5 w-5 text-green-500" />
+          <span className="text-sm font-medium text-green-700">Verified Practitioner</span>
+        </div>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Doctor Profile</CardTitle>

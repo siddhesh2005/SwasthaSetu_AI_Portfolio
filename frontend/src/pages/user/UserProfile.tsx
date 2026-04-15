@@ -12,8 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MessageSquare } from "lucide-react";
 import axios from "axios";
 
 export default function UserProfile() {
@@ -51,27 +52,33 @@ export default function UserProfile() {
         const fetchedProfile = response.data.data;
         
         // Map backend data to frontend PatientProfile type, using dummy data for missing explicit values string
-        const formattedProfile = {
+        const formattedProfile: PatientProfile = {
           id: fetchedProfile._id,
-          name: fetchedProfile.name || "Unknown Patient",
+          name: fetchedProfile.name || "",
           gender: fetchedProfile.gender || "prefer not to say",
-          age: fetchedProfile.dob ? new Date().getFullYear() - new Date(fetchedProfile.dob).getFullYear() : 35,
-          dosha: fetchedProfile.ayurvedic_category || fetchedProfile.dosha || "Unknown",
-          phone: fetchedProfile.contact || "123-456-7890",
-          address: fetchedProfile.address?.city || fetchedProfile.address?.[0]?.city || fetchedProfile.address?.[0] || "123 Ayurvedic Way, New Delhi",
-          height: fetchedProfile.height || 170, // Dummy fallback
-          weight: fetchedProfile.weight || 70, // Dummy fallback
-          lifestyle: "Active lifestyle, 3 times a week exercise.", // Dummy fallback since it doesn't exist in DB native schema
-          medicalHistory: fetchedProfile.medical_history?.[0] || "No major prior surgeries or hospitalizations.", // Dummy fallback mapping
-          allergies: (fetchedProfile.allergies && fetchedProfile.allergies.length > 0) ? fetchedProfile.allergies.join(", ") : "None reported",
-          conditions: (fetchedProfile.diseases && fetchedProfile.diseases.length > 0) ? fetchedProfile.diseases.join(", ") : "Generally healthy",
-          medications: "Vitamins and Supplements daily.", // Dummy fallback
-          sleepPattern: "7-8 hours, fairly restful.", // Dummy fallback
-          digestion: "Normal", // Dummy fallback matching select options
-          notes: "Patient is looking to explore ayurvedic remedies.", // Dummy fallback
-          documents: [],
-          habits: "Occasional social drinking, non-smoker.", // Dummy fallback
-          emergencyContact: "Emergency Relative: 098-765-4321", // Dummy fallback
+          age: fetchedProfile.dob ? new Date().getFullYear() - new Date(fetchedProfile.dob).getFullYear() : null,
+          dosha: fetchedProfile.dosha || null,
+          phone: fetchedProfile.contact || "",
+          address: fetchedProfile.address?.city || (typeof fetchedProfile.address === 'string' ? fetchedProfile.address : ""),
+          height: fetchedProfile.height || null,
+          weight: fetchedProfile.weight || null,
+          lifestyle: fetchedProfile.lifestyle || "",
+          medicalHistory: fetchedProfile.medicalHistory || "",
+          allergies: (fetchedProfile.allergies && Array.isArray(fetchedProfile.allergies)) ? fetchedProfile.allergies.join(", ") : (fetchedProfile.allergies || ""),
+          conditions: (fetchedProfile.diseases && Array.isArray(fetchedProfile.diseases)) ? fetchedProfile.diseases.join(", ") : (fetchedProfile.conditions || ""),
+          medications: fetchedProfile.medications || "",
+          sleepPattern: fetchedProfile.sleepPattern || "",
+          digestion: fetchedProfile.digestion || null,
+          notes: fetchedProfile.notes || "",
+          documents: fetchedProfile.documents || [],
+          habits: fetchedProfile.habits || "",
+          emergencyContact: fetchedProfile.emergencyContact || "",
+          breakfastTime: fetchedProfile.breakfastTime || "08:00",
+          lunchTime: fetchedProfile.lunchTime || "13:00",
+          snacksTime: fetchedProfile.snacksTime || "17:00",
+          dinnerTime: fetchedProfile.dinnerTime || "20:00",
+          whatsappNumber: fetchedProfile.whatsappNumber || fetchedProfile.contact || "",
+          enableWhatsAppReminders: fetchedProfile.enableWhatsAppReminders || false,
         };
 
         console.log("Formatted profile:", formattedProfile); // Debug log
@@ -288,9 +295,9 @@ export default function UserProfile() {
                 <SelectValue placeholder="Select dosha" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="vata">Vata</SelectItem>
-                <SelectItem value="pitta">Pitta</SelectItem>
-                <SelectItem value="kapha">Kapha</SelectItem>
+                <SelectItem value="Vata">Vata</SelectItem>
+                <SelectItem value="Pitta">Pitta</SelectItem>
+                <SelectItem value="Kapha">Kapha</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -426,6 +433,82 @@ export default function UserProfile() {
         </CardContent>
       </Card>
       
+      {/* Meal Time Settings */}
+      <Card className="bg-white/80 backdrop-blur-sm border shadow-sm">
+        <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-green-600" />
+            <CardTitle className="text-base">Meal Time Settings (WhatsApp Reminders)</CardTitle>
+          </div>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="reminders-toggle" className="text-xs font-medium cursor-pointer">
+              {form.enableWhatsAppReminders ? "Enabled" : "Disabled"}
+            </Label>
+            <Switch
+              id="reminders-toggle"
+              checked={form.enableWhatsAppReminders || false}
+              onCheckedChange={(v) => onChange("enableWhatsAppReminders", v)}
+              disabled={!canEdit}
+            />
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="max-w-xs">
+              <Label className="text-xs">WhatsApp Number (with country code)</Label>
+              <Input
+                placeholder="+919876543210"
+                value={form.whatsappNumber || ""}
+                onChange={(e) => onChange("whatsappNumber", e.target.value)}
+                disabled={!canEdit}
+              />
+              <p className="text-[10px] text-muted-foreground mt-1">
+                Reminders will be sent to this number.
+              </p>
+            </div>
+          </div>
+          
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 pt-2 border-t">
+            <div>
+              <Label className="text-xs">Breakfast Time</Label>
+              <Input
+                type="time"
+                value={form.breakfastTime || "08:00"}
+                onChange={(e) => onChange("breakfastTime", e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Lunch Time</Label>
+              <Input
+                type="time"
+                value={form.lunchTime || "13:00"}
+                onChange={(e) => onChange("lunchTime", e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Snacks Time</Label>
+              <Input
+                type="time"
+                value={form.snacksTime || "17:00"}
+                onChange={(e) => onChange("snacksTime", e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Dinner Time</Label>
+              <Input
+                type="time"
+                value={form.dinnerTime || "20:00"}
+                onChange={(e) => onChange("dinnerTime", e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Documents */}
       <Card className="bg-white/80 backdrop-blur-sm border shadow-sm">
         <CardHeader className="pb-2">
@@ -552,7 +635,8 @@ export default function UserProfile() {
           <Button onClick={async () => {
              if (form) {
                 try {
-                  await axios.put(`/api/patients/profile/${form.id}`, form);
+                  const cleanId = form.id.startsWith("P-") ? form.id.substring(2) : form.id;
+                  await axios.put(`/api/patients/profile/${cleanId}`, form);
                   setUserProfile(form);
                   alert("Profile saved successfully to Database!");
                 } catch (e) {

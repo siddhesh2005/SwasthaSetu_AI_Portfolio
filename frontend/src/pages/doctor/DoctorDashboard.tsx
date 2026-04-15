@@ -12,28 +12,92 @@ import {
   FileText, 
   Activity,
   Calendar,
-  ArrowLeft
+  ArrowLeft,
+  Loader
 } from "lucide-react";
+import { toast } from "@/hooks/use-toast";
 
 export default function DoctorDashboard() {
   const { currentUser, doctors, requests, setRequests } = useAppState();
   const [selectedPatient, setSelectedPatient] = useState<ConsultRequest | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  const [realRequests, setRealRequests] = useState<ConsultRequest[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  // Get the doctor profile ID (same logic as DoctorPatients)
-  const getDoctorProfileId = () => {
-    const key = `app:doctor-map:${currentUser?.id || "anon"}`;
-    let mapped = localStorage.getItem(key);
-    if (!mapped) {
-      mapped = doctors[0]?.id || "d1";
-      localStorage.setItem(key, mapped);
+  const doctorProfileId = currentUser?.id || doctors[0]?.id || "d1";
+  const [realRequestsLoaded, setRealRequestsLoaded] = useState(false);
+
+  // Fetch real consultation requests from backend
+  useEffect(() => {
+    const fetchRequests = async () => {
+      try {
+        setLoading(true);
+        setRealRequestsLoaded(false);
+        setRealRequests([]);
+        const response = await fetch(
+          `http://localhost:8000/api/consultation-requests/doctor/${doctorProfileId}`
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+          const consultRequests = (data.data || []).map((req: any) => ({
+            id: req._id,
+            userId: req.patientId._id,
+            doctorId: req.doctorId._id,
+            status: req.status,
+            createdAt: req.requestedAt,
+            acceptedDate: req.acceptedAt,
+            patientName: req.patientId.name,
+            patientDosha: req.patientId.dosha,
+            patientProfile: {
+              id: req.patientId._id,
+              name: req.patientId.name,
+              dosha: req.patientId.dosha,
+              gender: req.patientId.gender,
+              age: req.patientId.age,
+              phone: req.patientId.contact,
+              address: req.patientId.address?.city || "",
+              height: req.patientId.height,
+              weight: req.patientId.weight,
+              allergies: req.patientId.allergies?.join(", ") || "",
+              conditions: req.patientId.diseases?.join(", ") || "",
+              lifestyle: "",
+              medicalHistory: req.patientId.diseases?.join(", ") || "",
+              medications: "",
+              habits: "",
+              sleepPattern: "",
+              digestion: null,
+              emergencyContact: "",
+              notes: req.message || "",
+            },
+            age: req.patientId.age,
+            gender: req.patientId.gender,
+            symptoms: req.message || "No symptoms provided",
+            weight: req.patientId.weight,
+            height: req.patientId.height,
+          }));
+          setRealRequests(consultRequests);
+          setRealRequestsLoaded(true);
+        }
+      } catch (error) {
+        console.error("Error fetching consultation requests:", error);
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: "Failed to load consultation requests"
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (currentUser?.id) {
+      fetchRequests();
     }
-    return mapped;
-  };
-  const doctorProfileId = getDoctorProfileId();
+  }, [doctorProfileId, currentUser?.id]);
 
-  // Show ALL requests (not filtered by doctor) so you can see and accept them
-  const allRequests = requests;
+  // Use real requests after successful backend load or fallback to mock when backend isn't ready
+  const allRequests = realRequestsLoaded ? realRequests : requests;
 
   // Get pending requests
   const pendingRequests = useMemo(() => 
@@ -108,40 +172,89 @@ export default function DoctorDashboard() {
   };
 
   // Handle accepting a request
-  const handleAcceptRequest = (id: string) => {
-    console.log("DoctorDashboard - Accepting request:", {
-      requestId: id,
-      doctorProfileId,
-      currentUserId: currentUser?.id
-    });
-    
-    setRequests(prevRequests => 
-      prevRequests.map(request => 
-        request.id === id 
-          ? { ...request, status: "accepted" as const, doctorId: doctorProfileId, acceptedDate: new Date().toISOString() }
-          : request
-      )
-    );
-    
-    // Update selected patient if it's the current one
-    if (selectedPatient?.id === id) {
-      setSelectedPatient(prev => prev ? { ...prev, status: "accepted", doctorId: doctorProfileId, acceptedDate: new Date().toISOString() } : null);
+  const handleAcceptRequest = async (id: string) => {
+    try {
+      const response = await fetch(
+        `http://localhost:8000/api/consultation-requests/${id}/accept`,
+        { method: "PUT" }
+      );
+
+      if (response.ok) {
+        const result = await response.json();
+        // Update local state
+        setRealRequests(prevRequests =>
+          prevRequests.map(request =>
+            request.id === id
+              ? { ...request, status: "accepted" as const, acceptedDate: new Date().toISOString() }
+              : request
+          )
+        );
+
+        if (selectedPatient?.id === id) {
+          setSelectedPatient(prev =>
+            prev ? { ...prev, status: "accepted", acceptedDate: new Date().toISOString() } : null
+          );
+        }
+
+        toast({
+          title: "Accepted",
+          description: "Consultation request has been accepted."
+        });
+      } else {
+        throw new Error("Failed to accept request");
+      }
+    } catch (error) {
+      console.error("Error accepting request:", error);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to accept consultation request"
+      });
     }
   };
 
   // Handle rejecting a request
-  const handleRejectRequest = (id: string) => {
-    setRequests(prevRequests => 
-      prevRequests.map(request => 
-        request.id === id 
-          ? { ...request, status: "rejected" as const }
-          : request
-      )
-    );
-    
-    // Update selected patient if it's the current one
-    if (selectedPatient?.id === id) {
-      setSelectedPatient(prev => prev ? { ...prev, status: "rejected" } : null);
+  const handleRejectRequest = async (id: string) => {
+    try {
+      const response = await fetch(
+        `http://localhost:8000/api/consultation-requests/${id}/reject`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "Request rejected by doctor" })
+        }
+      );
+
+      if (response.ok) {
+        // Update local state
+        setRealRequests(prevRequests =>
+          prevRequests.map(request =>
+            request.id === id
+              ? { ...request, status: "rejected" as const }
+              : request
+          )
+        );
+
+        if (selectedPatient?.id === id) {
+          setSelectedPatient(prev =>
+            prev ? { ...prev, status: "rejected" } : null
+          );
+        }
+
+        toast({
+          title: "Rejected",
+          description: "Consultation request has been rejected."
+        });
+      } else {
+        throw new Error("Failed to reject request");
+      }
+    } catch (error) {
+      console.error("Error rejecting request:", error);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to reject consultation request"
+      });
     }
   };
 
@@ -339,18 +452,29 @@ export default function DoctorDashboard() {
                     )}
 
                     {selectedPatient.status === "accepted" && (
-                      <div className="text-center text-sm text-gray-600">
-                        <p>Consultation accepted on</p>
-                        <p className="font-medium text-gray-900">
-                          {selectedPatient.acceptedDate 
-                            ? new Date(selectedPatient.acceptedDate).toLocaleDateString('en-US', { 
-                                year: 'numeric', 
-                                month: 'long', 
-                                day: 'numeric' 
-                              })
-                            : 'Date not available'
-                          }
-                        </p>
+                      <div className="space-y-3">
+                        <div className="text-center text-sm text-gray-600">
+                          <p>Consultation accepted on</p>
+                          <p className="font-medium text-gray-900">
+                            {selectedPatient.acceptedDate 
+                              ? new Date(selectedPatient.acceptedDate).toLocaleDateString('en-US', { 
+                                  year: 'numeric', 
+                                  month: 'long', 
+                                  day: 'numeric' 
+                                })
+                              : 'Date not available'
+                            }
+                          </p>
+                        </div>
+                        <Button
+                          onClick={() => {
+                            window.location.href = `/doctor/diet-generator?patientId=${selectedPatient.userId}`;
+                          }}
+                          className="w-full bg-green-600 hover:bg-green-700 text-white"
+                        >
+                          <FileText className="w-4 h-4 mr-2" />
+                          Generate Diet Plan
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -406,6 +530,17 @@ export default function DoctorDashboard() {
   }
 
   // Main dashboard view
+  if (loading) {
+    return (
+      <div className="p-6 flex items-center justify-center min-h-[400px]">
+        <div className="flex flex-col items-center gap-4">
+          <Loader className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Loading consultation requests...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-6">
       {/* Clean Stats Grid */}

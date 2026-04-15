@@ -14,36 +14,44 @@ export default function MessagesPage() {
   const navigate = useNavigate();
 
   const [searchQuery, setSearchQuery] = React.useState('');
-  
-  // Get the list of consulted doctors with last message info
+  const [conversations, setConversations] = React.useState<any[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    const fetchConversations = async () => {
+      try {
+        const res = await fetch('/api/messages/conversations', {
+          headers: { Authorization: `Bearer ${localStorage.getItem('app:token')}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setConversations(data);
+        }
+      } catch (err) {
+        console.error('Failed to fetch conversations:', err);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    if (currentUser) {
+      fetchConversations();
+    }
+  }, [currentUser]);
+
+  // Filter and sort conversations
   const consultedDoctors = React.useMemo(() => {
-    if (!currentUser) return [];
-    
-    // For demo purposes, show all doctors as consulted
-    const allDoctors = [...doctors].map(doctor => ({
-      ...doctor,
-      lastMessage: 'How are you feeling today?',
-      unreadCount: Math.floor(Math.random() * 5), // Random unread count for demo
-      lastMessageTime: new Date(Date.now() - Math.floor(Math.random() * 7) * 24 * 60 * 60 * 1000), // Random time in last 7 days
-    }));
-    
-    // Filter by search query
     const filtered = searchQuery
-      ? allDoctors.filter(doctor =>
-          doctor.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          doctor.specialty.toLowerCase().includes(searchQuery.toLowerCase())
+      ? conversations.filter(conv =>
+          conv.otherName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (conv.otherSpecialty && conv.otherSpecialty.toLowerCase().includes(searchQuery.toLowerCase()))
         )
-      : allDoctors;
+      : conversations;
     
-    // Sort by most recent message
-    return filtered.sort((a, b) => b.lastMessageTime.getTime() - a.lastMessageTime.getTime());
-    
-    // In a real app, you would use this logic:
-    // const consultedDoctorIds = requests
-    //   .filter(r => r.userId === currentUser.id && r.status === 'accepted')
-    //   .map(r => r.doctorId);
-    // return doctors.filter(d => consultedDoctorIds.includes(d.id));
-  }, [currentUser, doctors, requests, searchQuery]);
+    return [...filtered].sort((a, b) => 
+      new Date(b.lastMessageTime).getTime() - new Date(a.lastMessageTime).getTime()
+    );
+  }, [conversations, searchQuery]);
 
   if (!currentUser) {
     return (

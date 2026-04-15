@@ -28,6 +28,7 @@ import {
   Heart,
   Plus,
   MoreHorizontal,
+  RefreshCw,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -42,19 +43,56 @@ export default function DoctorPatients() {
   const { currentUser, doctors, requests } = useAppState();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [realPatients, setRealPatients] = useState<any[]>([]);
+  const [patientsLoaded, setPatientsLoaded] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const getDoctorProfileId = () => {
-    const key = `app:doctor-map:${currentUser?.id || "anon"}`;
-    let mapped = localStorage.getItem(key);
-    if (!mapped) {
-      mapped = doctors[0]?.id || "d1";
-      localStorage.setItem(key, mapped);
+  const doctorProfileId = currentUser?.id || doctors[0]?.id || "d1";
+
+  // Fetch real accepted patients from backend
+  useEffect(() => {
+    const fetchPatients = async () => {
+      try {
+        setIsLoading(true);
+        setPatientsLoaded(false);
+        setRealPatients([]);
+        
+        const response = await fetch(
+          `http://localhost:8000/api/consultation-requests/doctor/${doctorProfileId}?status=accepted`
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+          const patients = (data.data || []).map((req: any) => ({
+            id: req._id,
+            userId: req.patientId._id,
+            doctorId: req.doctorId._id,
+            status: req.status,
+            createdAt: req.requestedAt,
+            acceptedDate: req.acceptedAt,
+            patientName: req.patientId.name,
+            patientDosha: req.patientId.dosha,
+            age: req.patientId.age,
+            gender: req.patientId.gender,
+            symptoms: req.message || "No symptoms provided",
+          }));
+          setRealPatients(patients);
+          setPatientsLoaded(true);
+        }
+      } catch (error) {
+        console.error("Error fetching patients:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    if (currentUser?.id) {
+      fetchPatients();
     }
-    return mapped;
-  };
-  const doctorProfileId = getDoctorProfileId();
+  }, [doctorProfileId, currentUser?.id]);
 
   type LastViewedMap = Record<string, number>;
+
   const lvKey = `app:patients:lastViewed:${doctorProfileId}`;
   const readLV = (): LastViewedMap => {
     try {
@@ -71,20 +109,25 @@ export default function DoctorPatients() {
     writeLV(m);
   };
 
-  // Get all patients for this doctor
+  // Get all patients for this doctor (use real patients if loaded, fallback to mock)
   const myPatients = useMemo(
     () => {
-      console.log("DoctorPatients - Filtering patients:", {
-        doctorProfileId,
-        currentUserId: currentUser?.id,
-        allRequests: requests.map(r => ({ id: r.id, doctorId: r.doctorId, status: r.status, patientName: r.patientName }))
-      });
-      
-      return requests.filter(
+      const patientsToUse = patientsLoaded ? realPatients : requests.filter(
         (r) => r.doctorId === doctorProfileId && r.status === "accepted",
       );
+      
+      console.log("DoctorPatients - Current patients:", {
+        doctorProfileId,
+        currentUserId: currentUser?.id,
+        patientsLoaded,
+        realPatientsCount: realPatients.length,
+        fallbackPatientsCount: requests.filter((r) => r.doctorId === doctorProfileId && r.status === "accepted").length,
+        patientsToDisplay: patientsToUse.map(r => ({ id: r.id, patientName: r.patientName, status: r.status }))
+      });
+      
+      return patientsToUse;
     },
-    [requests, doctorProfileId, currentUser?.id],
+    [patientsLoaded, realPatients, requests, doctorProfileId, currentUser?.id],
   );
 
   // Calculate statistics based on available data
@@ -140,6 +183,41 @@ export default function DoctorPatients() {
     if (!localStorage.getItem(lvKey)) writeLV({});
   }, [lvKey]);
 
+  const refreshPatients = async () => {
+    try {
+      setIsLoading(true);
+      setPatientsLoaded(false);
+      setRealPatients([]);
+      
+      const response = await fetch(
+        `http://localhost:8000/api/consultation-requests/doctor/${doctorProfileId}?status=accepted`
+      );
+
+      if (response.ok) {
+        const data = await response.json();
+        const patients = (data.data || []).map((req: any) => ({
+          id: req._id,
+          userId: req.patientId._id,
+          doctorId: req.doctorId._id,
+          status: req.status,
+          createdAt: req.requestedAt,
+          acceptedDate: req.acceptedAt,
+          patientName: req.patientId.name,
+          patientDosha: req.patientId.dosha,
+          age: req.patientId.age,
+          gender: req.patientId.gender,
+          symptoms: req.message || "No symptoms provided",
+        }));
+        setRealPatients(patients);
+        setPatientsLoaded(true);
+      }
+    } catch (error) {
+      console.error("Error refreshing patients:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
 
 
   return (
@@ -165,6 +243,14 @@ export default function DoctorPatients() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          <button
+            className="p-2 hover:bg-gray-100 rounded-md transition-colors"
+            onClick={refreshPatients}
+            disabled={isLoading}
+            title="Refresh patients"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
+          </button>
           <button
             className="bg-blue-600 text-white px-4 py-2 rounded-md flex items-center"
             onClick={() => navigate("/doctor/patients/add")}

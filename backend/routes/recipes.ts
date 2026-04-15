@@ -12,7 +12,9 @@ router.post("/generate", async (req: Request, res: Response): Promise<any> => {
     }
 
     // Forward the request to the Python AI server
-    const response = await axios.post("http://localhost:8001/recipes/generate", {
+    const baseUrl = (process.env.AI_SERVER_URL || "http://localhost:3000").replace(/\/$/, "");
+    const aiServerUrl = `${baseUrl}/recipes/generate`;
+    const response = await axios.post(aiServerUrl, {
       meal,
       dosha
     });

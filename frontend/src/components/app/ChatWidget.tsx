@@ -22,8 +22,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { Camera, MessageCircle, Mic, MicOff, Send, Volume2, VolumeX } from "lucide-react";
+import { Paperclip, MessageCircle, Mic, MicOff, Send, Volume2, VolumeX, Scan, X } from "lucide-react";
 import { useAppState } from "@/context/app-state";
+import { BrowserMultiFormatReader } from "@zxing/library";
 
 type ChatMessage = {
   role: "user" | "bot";
@@ -64,25 +65,14 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
     }
   });
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "bot",
-      text: "Hi! I'm Setu. Tell me what you ate or ask for tips.",
-      ts: Date.now() - 60000,
-    },
-    {
-      role: "user",
-      text: "Any quick tip for digestion?",
-      ts: Date.now() - 45000,
-    },
-    {
-      role: "bot",
-      text: "Favor warm, cooked meals. Sip ginger-cumin tea after meals.",
-      ts: Date.now() - 42000,
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   
-  const { markMealTaken, updateWater } = useAppState();
+  const { markMealTaken, updateWater, userProfile, currentUser } = useAppState();
+  
+  const [lastScannedFood, setLastScannedFood] = useState<string | null>(null);
+
+  const [barcodeScannerOn, setBarcodeScannerOn] = useState(false);
+  const codeReaderRef = useRef<BrowserMultiFormatReader | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
@@ -97,10 +87,8 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
     return { x: 24, y: 24 };
   });
 
-  // Camera state
-  const [cameraOn, setCameraOn] = useState(false);
+  // Scanner state
   const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
 
   // Speech recognition state
   const [isListening, setIsListening] = useState(false);
@@ -174,59 +162,120 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const startCamera = async () => {
+  const startBarcodeScanner = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+      setBarcodeScannerOn(true);
+      if (!codeReaderRef.current) {
+        codeReaderRef.current = new BrowserMultiFormatReader();
       }
-      setCameraOn(true);
+      
+      setMessages((m) =>
+        m.concat({
+          role: "bot",
+          text: "Please hold a food product barcode in front of the camera.",
+          ts: Date.now(),
+        })
+      );
+
+      setTimeout(() => {
+        if (videoRef.current && codeReaderRef.current) {
+          codeReaderRef.current.decodeFromVideoDevice(
+            undefined,
+            videoRef.current,
+            async (result, err) => {
+              if (result) {
+                const text = result.getText();
+                handleBarcodeResult(text);
+                if (codeReaderRef.current) codeReaderRef.current.reset();
+                setBarcodeScannerOn(false);
+              }
+            }
+          ).catch(e => console.error("Scanner error:", e));
+        }
+      }, 500);
     } catch (err) {
       setMessages((m) =>
         m.concat({
           role: "bot",
-          text: "Camera access denied. You can still upload an image.",
+          text: "Camera access denied. Could not start barcode scanner.",
           ts: Date.now(),
-        }),
+        })
       );
+      setBarcodeScannerOn(false);
     }
   };
 
-  const stopCamera = () => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    setCameraOn(false);
+  const stopBarcodeScanner = () => {
+    if (codeReaderRef.current) {
+      codeReaderRef.current.reset();
+    }
+    setBarcodeScannerOn(false);
   };
 
-  const capturePhoto = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
-    setMessages((m) =>
-      m.concat({ role: "user", image: dataUrl, ts: Date.now() }),
-    );
-    setTimeout(
-      () =>
-        setMessages((m) =>
-          m.concat({
-            role: "bot",
-            text: "Got it! I detect whole grains and fresh produce. Want a quick calorie estimate?",
-            ts: Date.now(),
-          }),
-        ),
-      500,
-    );
+  const handleBarcodeResult = async (barcode: string) => {
+    setIsWorking(true);
+    setMessages((m) => m.concat({ role: "bot", text: `Scanning barcode: ${barcode}...`, ts: Date.now() }));
+    
+    try {
+      const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json`);
+      const data = await res.json();
+      
+      if (!data || !data.product) {
+        setIsWorking(false);
+        setMessages((m) => m.concat({ role: "bot", text: "No sufficient information available through the barcode.", ts: Date.now() }));
+        return;
+      }
+      
+      const p = data.product;
+      const name = p.product_name || "Unknown Product";
+      const ingredients = p.ingredients_text || "Not listed";
+      const allergens_tags = p.allergens_tags && p.allergens_tags.length ? p.allergens_tags.join(", ") : "None listed";
+      const nutrients = p.nutriments ? JSON.stringify(p.nutriments) : "Not listed";
+      
+      // Remember last scanned food so follow-up messages like "I ate this" work correctly
+      setLastScannedFood(name);
+
+      const medicalHistory = userProfile?.medicalHistory || "None";
+      const allergies = userProfile?.allergies || "None";
+      
+      const prompt = `I have scanned a barcode for the product '${name}'. Ingredients: ${ingredients}. Allergens: ${allergens_tags}. Nutrients: ${nutrients}. My medical history is: '${medicalHistory}' and my allergies are: '${allergies}'. Based on Ayurvedic principles and my health data, is this food safe for me to eat, in what quantity/limit, and what proteins/parameters should I be aware of? Also, let me know I can simply tell you that I ate it and you will log it to my diet history.`;
+      
+      const userMessage: ChatMessage = { role: "user", text: `Scanned: ${name}`, ts: Date.now() };
+      setMessages((m) => [...m, userMessage]);
+      
+      const formattedHistory = [
+        ...messages.filter(m => m.text).map(m => ({
+          role: m.role === "bot" ? "assistant" : "user",
+          content: m.text
+        })),
+        { role: "user", content: prompt }
+      ];
+
+      const token = localStorage.getItem('app:token');
+      const patientId = currentUser?.id || currentUser?._id || userProfile?.id?.replace('P-', '') || 'unknown';
+
+      const response = await fetch('/api/chat', {
+        method: "POST",
+        headers: { 
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ 
+          messagesHistory: formattedHistory,
+          patientId
+        })
+      });
+
+      const resJson = await response.json();
+      const reply = resJson.reply || "Sorry, I am offline right now.";
+
+      setMessages((m) => [...m, { role: "bot", text: reply, ts: Date.now() }]);
+      setIsWorking(false);
+    } catch (err) {
+      console.error(err);
+      setIsWorking(false);
+      setMessages((m) => m.concat({ role: "bot", text: "Error fetching barcode information.", ts: Date.now() }));
+    }
   };
 
   const startListening = () => {
@@ -349,68 +398,71 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
     speechSynthesisRef.current.speak(utterance);
   };
 
+
+
   const handleSend = async () => {
     if (!input.trim()) return;
     const text = input.trim();
     
-    // If not voice input, reset the voice input flag
-    if (!wasVoiceInput) {
-      setWasVoiceInput(false);
-    }
+    if (!wasVoiceInput) setWasVoiceInput(false);
     
-    const userMessage: ChatMessage = { role: "user", text, ts: Date.now() };
+    const userMessage: ChatMessage = { role: 'user', text, ts: Date.now() };
     const newMessagesArray = [...messages, userMessage];
     setMessages(newMessagesArray);
-    setInput("");
+    setInput('');
 
     const t = text.toLowerCase();
     
-    // Built-in rapid tracker interception
-    if (t.includes("water")) {
+    // Water quick-log shortcut
+    if (t.includes('water') && (t.includes('drank') || t.includes('had') || t.includes('drink'))) {
       updateWater(250);
-      setMessages(m => [...m, { role: "bot", text: "Logged 250ml water. Keep hydrating!", ts: Date.now() }]);
-      return;
-    } else if (
-      t.includes("ate my lunch") ||
-      t.includes("lunch done") ||
-      t.includes("meal done")
-    ) {
-      markMealTaken();
-      setMessages(m => [...m, { role: "bot", text: "Great! I marked your lunch as taken. Want a light herbal tea later?", ts: Date.now()}]);
+      setMessages(m => [...m, { role: 'bot', text: 'Logged 250ml water. Keep hydrating! 💧', ts: Date.now() }]);
       return;
     }
 
-    // Show working indicator immediately
     setIsWorking(true);
     
     try {
-      // Convert to OpenAI standard role types for the server bridge
+      // Inject last scanned food context if available
+      const contextNote = lastScannedFood
+        ? `[Context: User recently scanned a barcode for '${lastScannedFood}'. If they say they ate it or had it, treat it as eating ${lastScannedFood}.]`
+        : '';
+
       const formattedHistory = newMessagesArray.filter(m => m.text).map(m => ({
-        role: m.role === "bot" ? "assistant" : "user",
-        content: m.text
+        role: m.role === 'bot' ? 'assistant' : 'user',
+        content: m.role === 'user' && m.ts === userMessage.ts ? `${contextNote} ${m.text}`.trim() : m.text
       }));
 
+      const token = localStorage.getItem('app:token');
+      // Robust ID resolution: check id, _id, and profile fallback
+      const patientId = currentUser?.id || currentUser?._id || userProfile?.id?.replace('P-', '') || 'unknown';
+
       const response = await fetch('/api/chat', {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messagesHistory: formattedHistory })
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ 
+          messagesHistory: formattedHistory,
+          patientId
+        })
       });
 
       const resJson = await response.json();
-      const reply = resJson.reply || "Sorry, I am offline right now.";
+      const reply = resJson.reply || 'Sorry, I am offline right now.';
 
-      const botMessage: ChatMessage = { role: "bot", text: reply, ts: Date.now() };
-      setMessages((m) => [...m, botMessage]);
-      
+      const botMessage: ChatMessage = { role: 'bot', text: reply, ts: Date.now() };
+      setMessages(m => [...m, botMessage]);
       setIsWorking(false);
-      
+
+      speakText(reply);
       if (wasVoiceInput) {
-        speakText(reply);
         setWasVoiceInput(false);
       }
     } catch(err) {
       console.error(err);
-      setMessages((m) => [...m, { role: "bot", text: "Network error. Setu could not be reached.", ts: Date.now()}]);
+      setMessages(m => [...m, { role: 'bot', text: 'Network error. Setu could not be reached.', ts: Date.now() }]);
       setIsWorking(false);
     }
   };
@@ -529,6 +581,8 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
           </div>
         </div>
       ))}
+
+
       
       {/* Typing indicator */}
       {isListening && (
@@ -572,60 +626,6 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
 
   const Composer = (
     <div className="border-t bg-gradient-to-b from-white to-gray-50 p-4">
-      {/* Quick Action Buttons */}
-      <div className="mb-3 flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setInput("I drank water")}
-          className="text-xs h-8 px-3 border-blue-200 hover:bg-blue-50 hover:border-blue-300 transition-colors"
-        >
-          💧 +250ml Water
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setInput("I ate my lunch")}
-          className="text-xs h-8 px-3 border-green-200 hover:bg-green-50 hover:border-green-300 transition-colors"
-        >
-          🍽️ I ate lunch
-        </Button>
-        <label className="inline-flex cursor-pointer items-center">
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const reader = new FileReader();
-              reader.onload = () => {
-                const dataUrl = String(reader.result || "");
-                setMessages((m) =>
-                  m.concat({ role: "user", image: dataUrl, ts: Date.now() }),
-                );
-                setTimeout(
-                  () =>
-                    setMessages((m) =>
-                      m.concat({
-                        role: "bot",
-                        text: "Looks good! I can scan barcodes or estimate ingredients from photos.",
-                        ts: Date.now(),
-                      }),
-                    ),
-                  500,
-                );
-              };
-              reader.readAsDataURL(file);
-            }}
-          />
-          <span className="text-xs h-8 px-3 border-purple-200 hover:bg-purple-50 hover:border-purple-300 transition-colors rounded-md border flex items-center gap-1">
-            📷 Upload
-          </span>
-        </label>
-      </div>
-
       {/* Input Area */}
       <div className="relative mb-3">
         <Textarea
@@ -641,25 +641,70 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
           }}
         />
         <div className="absolute bottom-2 right-2 flex items-center gap-1">
-          {/* Camera Button */}
+          {/* Barcode Scanner Button */}
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => (cameraOn ? stopCamera() : startCamera())}
+            onClick={() => {
+              if (barcodeScannerOn) {
+                stopBarcodeScanner();
+              } else {
+                startBarcodeScanner();
+              }
+            }}
             className={cn(
-              "h-9 w-9 p-0 rounded-full relative overflow-hidden transition-all duration-300",
-              !cameraOn && "bg-gradient-to-br from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 text-blue-600 hover:text-blue-700 shadow-sm hover:shadow-md",
-              cameraOn && "bg-gradient-to-br from-blue-100 to-indigo-100 text-blue-700 hover:from-blue-200 hover:to-indigo-200 shadow-md hover:shadow-lg ring-2 ring-blue-200"
+               "h-9 w-9 p-0 rounded-full relative overflow-hidden transition-all duration-300 group",
+              !barcodeScannerOn && "bg-gradient-to-br from-purple-50 to-pink-50 hover:from-purple-100 hover:to-pink-100 text-purple-600 hover:text-purple-700 shadow-sm hover:shadow-md",
+              barcodeScannerOn && "bg-gradient-to-br from-red-50 to-orange-50 text-red-600 hover:from-red-100 hover:to-orange-100 shadow-md hover:shadow-lg ring-2 ring-red-200 animate-pulse"
             )}
-            title={cameraOn ? "Close Camera" : "Open Camera"}
+            title={barcodeScannerOn ? "Close Scanner" : "Scan Barcode"}
           >
             <div className="relative flex items-center justify-center">
-              <Camera className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
-              {cameraOn && (
-                <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-20"></div>
-              )}
+               {barcodeScannerOn ? (
+                 <X className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
+               ) : (
+                 <Scan className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
+               )}
             </div>
           </Button>
+
+          {/* Attachment Button */}
+          <label className="cursor-pointer">
+            <input
+              type="file"
+              accept="image/*,application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                   const dataUrl = String(reader.result || "");
+                   setMessages((m) =>
+                     m.concat({ role: "user", image: dataUrl, ts: Date.now() }),
+                   );
+                   setTimeout(
+                     () =>
+                       setMessages((m) =>
+                         m.concat({
+                           role: "bot",
+                           text: "Got your attachment! I'll analyze it.",
+                           ts: Date.now(),
+                         }),
+                       ),
+                     500,
+                   );
+                };
+                reader.readAsDataURL(file);
+              }}
+            />
+            <div
+              className="h-9 w-9 flex items-center justify-center rounded-full transition-all duration-300 hover:bg-gradient-to-br hover:from-blue-50 hover:to-indigo-50 text-gray-400 hover:text-blue-600 shadow-sm group"
+              title="Add Attachment"
+            >
+              <Paperclip className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
+            </div>
+          </label>
 
           {/* Microphone Button */}
           <Button
@@ -709,29 +754,28 @@ export const ChatWidget: React.FC<{ mode?: "floating" | "panel" }> = ({
         </div>
       </div>
 
-      {/* Camera Preview */}
-      {cameraOn && (
+      {/* Scanner Preview */}
+      {barcodeScannerOn && (
         <div className="mb-3 rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 p-3">
           <video
             ref={videoRef}
             className="h-32 w-full rounded-md bg-black/10 object-cover"
+            autoPlay
+            playsInline
+            muted
           />
           <div className="mt-2 flex justify-end gap-2">
             <Button 
               size="sm" 
               variant="outline" 
-              onClick={stopCamera}
+              onClick={stopBarcodeScanner}
               className="text-xs h-7 px-3"
             >
               Cancel
             </Button>
-            <Button 
-              size="sm" 
-              onClick={capturePhoto}
-              className="text-xs h-7 px-3 bg-gray-600 hover:bg-gray-700"
-            >
-              📸 Capture Photo
-            </Button>
+            <span className="text-xs h-7 px-3 flex items-center text-gray-500">
+              Align barcode within view
+            </span>
           </div>
         </div>
       )}

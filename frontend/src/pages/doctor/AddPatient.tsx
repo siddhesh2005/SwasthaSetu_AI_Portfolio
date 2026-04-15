@@ -156,16 +156,7 @@ export default function AddPatient() {
   const [isLoading, setIsLoading] = useState(false);
   const [medicalHistoryFile, setMedicalHistoryFile] = useState<File | null>(null); // New state for file name
 
-  const getDoctorProfileId = () => {
-    const key = `app:doctor-map:${currentUser?.id || "anon"}`;
-    let mapped = localStorage.getItem(key);
-    if (!mapped) {
-      mapped = doctors[0]?.id || "d1";
-      localStorage.setItem(key, mapped);
-    }
-    return mapped;
-  };
-  const doctorId = getDoctorProfileId();
+  const doctorId = currentUser?.id || doctors[0]?.id || "d1";
 
   const methods = useForm<PatientFormValues>({
     resolver: zodResolver(patientSchema),
@@ -277,11 +268,25 @@ export default function AddPatient() {
     setRequests((prev: any[]) => [...prev, newPatient]);
 
     // Background sync to backend
-    fetch("/api/patients", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...values, doctorId: currentUser?.id }),
-    }).catch(err => console.error("Failed to add patient to backend:", err));
+    try {
+      const res = await fetch("/api/patients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...values, doctorId: currentUser?.id }),
+      });
+      
+      if (res.ok) {
+        const data = await res.json();
+        if (data.patient?.id) {
+          // Update the local request with the real database ID
+          setRequests((prev: any[]) => 
+            prev.map(r => r.id === newPatient.id ? { ...r, databaseId: data.patient.id } : r)
+          );
+        }
+      }
+    } catch (err) {
+      console.error("Failed to add patient to backend:", err);
+    }
 
     // Show success notification
     addNotification({

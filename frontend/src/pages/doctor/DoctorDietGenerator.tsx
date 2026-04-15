@@ -1,7 +1,44 @@
-import { useState, useMemo, useEffect } from "react";
-import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
+import React, { useState, useMemo, useEffect, Component, ReactNode } from "react";
+
+// ── Error Boundary: catches render crashes so the page doesn't go blank ──────
+class PlanErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; errorMsg: string }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: "" };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, errorMsg: error?.message || "Unknown render error" };
+  }
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error("[DietGenerator] Render error:", error, info);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-center">
+          <div className="text-red-600 font-semibold mb-2">⚠️ Display Error</div>
+          <p className="text-sm text-red-500 mb-4">
+            The diet plan could not be displayed due to a rendering error.<br />
+            <code className="text-xs bg-red-100 px-1 rounded">{this.state.errorMsg}</code>
+          </p>
+          <button
+            className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700"
+            onClick={() => this.setState({ hasError: false, errorMsg: "" })}
+          >
+            Try Again
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import { useAppState } from "@/context/app-state";
-import PatientVerification from "@/components/doctor/dietPlan/PatientVerification";
+import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
+import { toast } from "@/hooks/use-toast";
 import DietQuiz from "@/components/doctor/dietPlan/DietQuiz";
 import { Progress } from "@/components/ui/progress";
 
@@ -197,9 +234,9 @@ const FOOD_DB: Food[] = [
 ];
 
 export default function DoctorDietGenerator() {
-  const { requests, setRequests } = useAppState();
   const navigate = useNavigate();
   const location = useLocation();
+  const { currentUser } = useAppState();
 
   // Get patient details from URL parameters
   const [searchParams] = useSearchParams();
@@ -213,17 +250,80 @@ export default function DoctorDietGenerator() {
   const [fetchedName, setFetchedName] = useState<string | null>(
     patientName || null,
   );
+  const [fetchedDosha, setFetchedDosha] = useState<string | null>(dosha || null);
+  const [fetchedAge, setFetchedAge] = useState<number | null>(null);
+  const [fetchedHeight, setFetchedHeight] = useState<number | null>(null);
+  const [fetchedWeight, setFetchedWeight] = useState<number | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(!!patientId);
-  const [patientQuery, setPatientQuery] = useState<string>(patientName || "");
-  const [foundDosha, setFoundDosha] = useState<string>(dosha || "");
+  const [isLoadingPatient, setIsLoadingPatient] = useState(!!patientId);
+  const [actualPatientId, setActualPatientId] = useState<string>(patientId);
+
+  // Fetch real patient data from backend when component mounts with patientId
+  useEffect(() => {
+    if (!patientId) return;
+
+    const fetchPatientData = async () => {
+      try {
+        setIsLoadingPatient(true);
+        let response = await fetch(
+          `/api/patients/profile/${patientId}`
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+          const patient = data.data;
+          const computedAge = patient.age ?? (patient.dob ? Math.max(0, new Date().getFullYear() - new Date(patient.dob).getFullYear()) : null);
+          setFetchedName(patient.name);
+          setFetchedDosha(patient.dosha || patient.ayurvedic_category || null);
+          setFetchedAge(computedAge);
+          setFetchedHeight(patient.height || null);
+          setFetchedWeight(patient.weight || null);
+          setFetchError(null);
+          setConfirmed(true);
+          setActualPatientId(patient._id); // Use DB ID, not the raw patientId from URL (which might be email)
+          console.log("[DEBUG] Resolved actualPatientId:", patient._id);
+        } else {
+          // Fallback to consultation request lookup if patientId is still a request ID
+          const fallbackResponse = await fetch(
+            `/api/consultation-requests/${patientId}`
+          );
+          if (fallbackResponse.ok) {
+            const fallbackData = await fallbackResponse.json();
+            const req = fallbackData.data;
+            const patient = typeof req.patientId === "string" ? { _id: req.patientId } : req.patientId;
+            setFetchedName(patient.name);
+            setFetchedDosha(patient.dosha || null);
+            setFetchedAge(patient.age || null);
+            setFetchedHeight(patient.height || null);
+            setFetchedWeight(patient.weight || null);
+            setFetchError(null);
+            setConfirmed(true);
+            setActualPatientId(patient._id);
+          } else {
+            setFetchError("Patient not found in database");
+            setConfirmed(false);
+            setActualPatientId("");
+          }
+        }
+      } catch (error) {
+        console.error("Error fetching patient:", error);
+        setFetchError("Failed to fetch patient data from server");
+        setConfirmed(false);
+      } finally {
+        setIsLoadingPatient(false);
+      }
+    };
+
+    fetchPatientData();
+  }, [patientId]);
 
   // Auto-advance to step 2 if patient is confirmed
   useEffect(() => {
-    if (confirmed && step === 1) {
+    if (confirmed && step === 1 && !isLoadingPatient) {
       setStep(2);
     }
-  }, [confirmed, step]);
+  }, [confirmed, step, isLoadingPatient]);
 
   // Quiz inputs
   const [cuisine, setCuisine] = useState("Indian");
@@ -257,50 +357,49 @@ export default function DoctorDietGenerator() {
 
   const progress = step === 1 ? 33 : step === 2 ? 66 : 100;
 
-  // Fetch patient details from global requests when query or URL changes
-  useEffect(() => {
-    const q = (patientName || patientQuery || "").trim().toLowerCase();
-    if (!q && !patientId) return;
-    const match = requests.find(
-      (r) =>
-        r.id === patientId ||
-        r.userId.toLowerCase() === q ||
-        (r.patientName || "").toLowerCase().includes(q),
-    );
-    if (match) {
-      setFetchedName(
-        match.patientName ||
-          (patientName ? decodeURIComponent(patientName) : "Patient"),
-      );
-      setFoundDosha((match.patientDosha as string) || foundDosha);
-      setFetchError(null);
-    } else if (q || patientId) {
-      setFetchError("No patient found. Try full ID or part of the name.");
-    }
-  }, [patientId, patientName, patientQuery, requests]);
-
   const recommend = useMemo(() => {
+    // Calculate based on actual patient weight if available, otherwise use activity level
+    let baseCalories = 2200; // Default for moderate activity
+    if (activity === "High") baseCalories = 2600;
+    else if (activity === "Low") baseCalories = 1800;
+
+    // Adjust for weight if available (rough estimate: 30 calories per kg)
+    if (fetchedWeight) {
+      baseCalories = Math.round(fetchedWeight * 30);
+    }
+
     const water =
       activity === "High" ? 3000 : activity === "Moderate" ? 2500 : 2000;
-    const calories =
-      activity === "High" ? 2600 : activity === "Moderate" ? 2200 : 1800;
-    return { water, calories };
-  }, [activity]);
+    
+    return { water, calories: baseCalories };
+  }, [activity, fetchedWeight]);
 
   const generatePlanAsync = async () => {
+    if (!fetchedName) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Patient name is required to generate diet plan"
+      });
+      return;
+    }
+
     setIsGenerating(true);
     try {
       const res = await fetch("/api/diet/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          patientName: fetchedName || "Patient",
-          dosha: foundDosha || dosha,
+          patientId: patientId,
+          patientName: fetchedName,
+          dosha: fetchedDosha,
+          age: fetchedAge,
+          height: fetchedHeight,
+          weight: fetchedWeight,
           cuisine,
           veg,
           activity,
-          restrictions,
-          startingDate: new Date().toISOString()
+          restrictions
         })
       });
 
@@ -310,28 +409,43 @@ export default function DoctorDietGenerator() {
       if (json.plan) {
         setPlan(json.plan);
         setStep(3);
+        toast({
+          title: "Success",
+          description: "Diet plan generated successfully"
+        });
       }
     } catch(err) {
       console.error(err);
-      alert("Failed to generate the AI diet plan. Please try again later.");
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to generate the AI diet plan. Please try again later."
+      });
     } finally {
       setIsGenerating(false);
     }
   };
 
   const stats = useMemo(() => {
-    if (!plan) return { perDay: [], avgCal: 0 };
-    const perDay = plan.map((d) => ({
-      date: d.day,
-      calories: d.meals.reduce(
-        (s: number, m: Meal) => s + (m.calories || 0),
-        0,
-      ),
-    }));
-    const avgCal = perDay.length
-      ? Math.round(perDay.reduce((s, x) => s + x.calories, 0) / perDay.length)
-      : 0;
-    return { perDay, avgCal };
+    if (!plan || !Array.isArray(plan)) return { perDay: [], avgCal: 0 };
+    
+    try {
+      const perDay = plan.map((d: any) => ({
+        date: d?.day || "Day X",
+        calories: Array.isArray(d?.meals) 
+          ? d.meals.reduce((s: number, m: any) => s + (m?.calories || 0), 0)
+          : 0,
+      }));
+      
+      const avgCal = perDay.length
+        ? Math.round(perDay.reduce((s, x) => s + x.calories, 0) / perDay.length)
+        : 0;
+        
+      return { perDay, avgCal };
+    } catch (e) {
+      console.error("Failed to parse plan stats", e);
+      return { perDay: [], avgCal: 0 };
+    }
   }, [plan]);
 
   // PDF Export Function
@@ -368,7 +482,7 @@ export default function DoctorDietGenerator() {
     
     const patientInfo = [
       ['Patient Name:', fetchedName || 'N/A'],
-      ['Dosha Type:', foundDosha || dosha || 'Not specified'],
+      ['Dosha Type:', fetchedDosha || dosha || 'Not specified'],
       ['Cuisine Preference:', cuisine],
       ['Dietary Type:', veg ? 'Vegetarian' : 'Non-Vegetarian'],
       ['Activity Level:', activity],
@@ -572,6 +686,17 @@ export default function DoctorDietGenerator() {
     doc.save(fileName);
   };
 
+  if (isLoadingPatient && patientId) {
+    return (
+      <div className="space-y-4 p-6">
+        <div className="flex flex-col items-center justify-center min-h-[60vh]">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+          <p className="mt-4 text-muted-foreground">Fetching patient data from database...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="rounded-xl border bg-card p-6 shadow-sm">
@@ -584,7 +709,10 @@ export default function DoctorDietGenerator() {
           </div>
         </div>
         <p className="mt-2 text-sm text-muted-foreground">
-          Search by Patient ID or Name to verify the patient, then proceed.
+          {patientId 
+            ? `Patient: ${fetchedName || 'Loading...'}${fetchedDosha ? ` (${fetchedDosha})` : ''}`
+            : "Search by Patient ID or Name to verify the patient, then proceed."
+          }
         </p>
       </div>
 
@@ -594,7 +722,7 @@ export default function DoctorDietGenerator() {
           <CardTitle>Patient Details</CardTitle>
           <CardDescription>
             {fetchedName
-              ? `Generating diet plan for ${fetchedName}${foundDosha || dosha ? ` (${foundDosha || dosha} dosha)` : ""}`
+              ? `Generating diet plan for ${fetchedName}${fetchedDosha || dosha ? ` (${fetchedDosha || dosha} dosha)` : ""}`
               : "No patient selected"}
           </CardDescription>
         </CardHeader>
@@ -602,24 +730,15 @@ export default function DoctorDietGenerator() {
           {!confirmed ? (
             <div className="space-y-4">
               <div className="text-sm text-muted-foreground">
-                Type patient name or ID and search
+                No patient selected. Please navigate from the Patients page to generate a diet plan.
               </div>
-              <PatientVerification
-                requests={requests}
-                patientId={patientQuery}
-                setPatientId={setPatientQuery}
-                onVerified={(name) => {
-                  setFetchedName(name);
-                  setConfirmed(true);
-                  const match = requests.find(
-                    (r) =>
-                      (r.patientName || "").toLowerCase() ===
-                      name.toLowerCase(),
-                  );
-                  if (match && match.patientDosha)
-                    setFoundDosha(match.patientDosha as string);
-                }}
-              />
+              <Button
+                variant="outline"
+                onClick={() => navigate("/doctor/patients")}
+              >
+                <ArrowLeftIcon className="h-4 w-4 mr-2" />
+                Go to Patients
+              </Button>
             </div>
           ) : (
             <div className="space-y-4">
@@ -630,11 +749,32 @@ export default function DoctorDietGenerator() {
                     {fetchedName || "Patient"}
                   </span>
                 </div>
-                {(foundDosha || dosha) && (
+                {fetchedDosha && (
                   <div className="flex items-center gap-2">
                     <LeafIcon className="h-4 w-4 text-muted-foreground" />
                     <span className="text-sm text-muted-foreground">
-                      Dosha: {foundDosha || dosha}
+                      Dosha: {fetchedDosha}
+                    </span>
+                  </div>
+                )}
+                {fetchedAge && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-muted-foreground">
+                      Age: {fetchedAge} years
+                    </span>
+                  </div>
+                )}
+                {fetchedWeight && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-muted-foreground">
+                      Weight: {fetchedWeight} kg
+                    </span>
+                  </div>
+                )}
+                {fetchedHeight && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-muted-foreground">
+                      Height: {fetchedHeight} cm
                     </span>
                   </div>
                 )}
@@ -643,7 +783,7 @@ export default function DoctorDietGenerator() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setConfirmed(false)}
+                  onClick={() => navigate("/doctor/patients")}
                   className="gap-2"
                 >
                   <ArrowLeftIcon className="h-4 w-4" />
@@ -694,6 +834,7 @@ export default function DoctorDietGenerator() {
 
       {/* Step 3 */}
       {step === 3 && plan && (
+        <PlanErrorBoundary>
         <>
           <Card>
             <CardHeader>
@@ -750,21 +891,43 @@ export default function DoctorDietGenerator() {
                     Export PDF
                   </Button>
                   <Button
-                    disabled={isSaving || !plan}
+                    disabled={isSaving || !plan || !actualPatientId}
                     onClick={async () => {
-                      if (!plan || !fetchedName) return;
+                      if (!plan || !fetchedName || !actualPatientId) return;
                       setIsSaving(true);
                       try {
-                        // 1. Find matching patient in requests (mock/local)
-                        const match = requests.find(
-                          (r) =>
-                            (r.patientName || "").toLowerCase() ===
-                            fetchedName?.trim().toLowerCase(),
-                        );
+                        // Calculate start date (starting today)
+                        const startDate = new Date();
+                        const startDateStr = startDate.toISOString().split("T")[0];
+                        
+                        // Calculate end date (7 days later)
+                        const endDate = new Date(startDate);
+                        endDate.setDate(endDate.getDate() + 6);
+                        const endDateStr = endDate.toISOString().split("T")[0];
 
-                        // Flatten the 7-day plan into the format expected by the timeline
-                        const flattenedPlan = plan.flatMap((d) =>
-                          d.meals.map((m) => ({
+                        // Format the 7-day plan with day/date information
+                        const daysOfWeek = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+                        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+                        
+                        const weeklyDietPlan = {
+                          startDate: startDateStr,
+                          endDate: endDateStr,
+                          days: plan.map((dayPlan: any, dayIndex: number) => {
+                            const date = new Date(startDate);
+                            date.setDate(startDate.getDate() + dayIndex);
+                            
+                            return {
+                              day: daysOfWeek[date.getDay()],
+                              date: date.getDate(),
+                              month: months[date.getMonth()],
+                              meals: dayPlan.meals,
+                            };
+                          }),
+                        };
+
+                        // Also flatten for backward compatibility
+                        const flattenedPlan = plan.flatMap((d: any) =>
+                          d.meals.map((m: any) => ({
                             time:
                               m.type === "Breakfast"
                                 ? "08:00"
@@ -779,34 +942,33 @@ export default function DoctorDietGenerator() {
                           }))
                         );
 
-                        // 2. Update local state
-                        if (match) {
-                          setRequests(
-                            requests.map((r) =>
-                              r.id === match.id
-                                ? { ...r, plan: flattenedPlan }
-                                : r,
-                            ),
-                          );
-                        }
-
-                        // 3. Attempt to save to MongoDB by searching for patient in DB first
-                        const patientIdToSave = match?.patientProfile?.id || match?.userId;
+                        // Save diet plan to backend using resolved patient ID
+                        console.log("[DEBUG] Saving diet plan for patient ID:", actualPatientId);
+                        const res = await fetch(`/api/patients/${actualPatientId}/diet`, {
+                          method: "PUT",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ 
+                            dietPlan: flattenedPlan,
+                            weeklyDietPlan: weeklyDietPlan,
+                            doctorId: currentUser?.id,
+                          }),
+                        });
                         
-                        if (patientIdToSave && (patientIdToSave.length > 20 || patientIdToSave.startsWith('u'))) {
-                          const res = await fetch(`/api/patients/${patientIdToSave}/diet`, {
-                            method: "PUT",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ dietPlan: flattenedPlan })
-                          });
-                          if (!res.ok) throw new Error("Failed to save to database");
-                          alert("Plan saved to patient record and database.");
-                        } else {
-                          alert("Plan saved locally to current session.");
+                        if (!res.ok) {
+                          throw new Error("Failed to save diet plan to database");
                         }
-                      } catch (err) {
+                        
+                        toast({
+                          title: "Success",
+                          description: `Diet plan saved! It is now active for the patient starting today (${startDateStr}).`
+                        });
+                      } catch (err: any) {
                         console.error(err);
-                        alert("Error saving plan: " + (err as any).message);
+                        toast({
+                          variant: "destructive",
+                          title: "Error",
+                          description: "Failed to save plan: " + err.message
+                        });
                       } finally {
                         setIsSaving(false);
                       }
@@ -828,8 +990,9 @@ export default function DoctorDietGenerator() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {plan.map((day, di) =>
-                      day.meals.map((m, mi) => (
+                    {Array.isArray(plan) ? (
+                      plan.map((day: any, di: number) =>
+                        Array.isArray(day?.meals) ? day.meals.map((m: any, mi: number) => (
                         <TableRow key={`${day.day}-${mi}`}>
                           {mi === 0 && (
                             <TableCell
@@ -910,15 +1073,19 @@ export default function DoctorDietGenerator() {
                                     className="underline-offset-2 hover:underline"
                                     onClick={() => setDetail({ di, mi })}
                                   >
-                                    {m.name}
+                                    {m?.name || "Unnamed Meal"}
                                   </button>
                                 </TooltipTriggerComp>
                                 <TooltipContentComp>
                                   <div className="text-xs">
-                                    <div className="font-medium">{m.name}</div>
-                                    <div>{m.calories} kcal</div>
-                                    <div>Dosha: {m.ayur.dosha}</div>
-                                    <div>Rasa: {m.ayur.rasa}</div>
+                                    <div className="font-medium">{m?.name || "Unknown"}</div>
+                                    <div>{m?.calories || 0} kcal</div>
+                                    {m?.ayur && (
+                                      <>
+                                        <div>Dosha: {m.ayur.dosha || "Unknown"}</div>
+                                        <div>Rasa: {m.ayur.rasa || "Unknown"}</div>
+                                      </>
+                                    )}
                                   </div>
                                 </TooltipContentComp>
                               </TooltipComp>
@@ -965,7 +1132,7 @@ export default function DoctorDietGenerator() {
                                 </SelectContentComp>
                               </SelectComp>
                             ) : (
-                              m.type
+                              m?.type || "Unknown Type"
                             )}
                           </TableCell>
                           <TableCell className="text-right">
@@ -1034,25 +1201,6 @@ export default function DoctorDietGenerator() {
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => {
-                                    setSearch("");
-                                    setEditing({ di, mi });
-                                    const el =
-                                      document.getElementById(
-                                        "food-search-input",
-                                      );
-                                    if (el)
-                                      setTimeout(
-                                        () => (el as HTMLInputElement).focus(),
-                                        0,
-                                      );
-                                  }}
-                                >
-                                  Search Food
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
                                   onClick={() =>
                                     setPlan((p) =>
                                       p
@@ -1076,7 +1224,13 @@ export default function DoctorDietGenerator() {
                             )}
                           </TableCell>
                         </TableRow>
-                      )),
+                      )) : null
+                    )) : (
+                      <TableRow>
+                        <TableCell colSpan={5} className="text-center text-red-500 py-6">
+                          Invalid diet plan structure generated by AI. Please click Generate again.
+                        </TableCell>
+                      </TableRow>
                     )}
                   </TableBody>
                 </Table>
@@ -1167,7 +1321,9 @@ export default function DoctorDietGenerator() {
                     </DialogDescriptionComp>
                   </DialogHeaderComp>
                   {(() => {
-                    const m = plan[detail.di].meals[detail.mi];
+                    const rawDay = Array.isArray(plan) ? plan[detail.di] : null;
+                    const m = rawDay && Array.isArray(rawDay.meals) ? rawDay.meals[detail.mi] : null;
+                    if (!m) return <div className="text-sm text-muted-foreground py-4 text-center">Meal data unavailable</div>;
                     return (
                       <div className="space-y-3 text-sm">
                         <div className="grid grid-cols-2 gap-3">
@@ -1175,13 +1331,13 @@ export default function DoctorDietGenerator() {
                             <div className="text-xs text-muted-foreground">
                               Day
                             </div>
-                            <div>{plan[detail.di].day}</div>
+                            <div>{rawDay?.day || `Day ${(detail.di ?? 0) + 1}`}</div>
                           </div>
                           <div>
                             <div className="text-xs text-muted-foreground">
                               Type
                             </div>
-                            <div>{m.type}</div>
+                            <div>{m?.type || "Unknown"}</div>
                           </div>
                         </div>
                         <div className="grid grid-cols-3 gap-3">
@@ -1189,25 +1345,25 @@ export default function DoctorDietGenerator() {
                             <div className="text-xs text-muted-foreground">
                               Calories
                             </div>
-                            <div>{m.calories}</div>
+                            <div>{m?.calories ?? 0}</div>
                           </div>
                           <div>
                             <div className="text-xs text-muted-foreground">
                               Protein (g)
                             </div>
-                            <div>{m.protein}</div>
+                            <div>{m?.protein ?? 0}</div>
                           </div>
                           <div>
                             <div className="text-xs text-muted-foreground">
                               Carbs (g)
                             </div>
-                            <div>{m.carbs}</div>
+                            <div>{m?.carbs ?? 0}</div>
                           </div>
                           <div>
                             <div className="text-xs text-muted-foreground">
                               Fat (g)
                             </div>
-                            <div>{m.fat}</div>
+                            <div>{m?.fat ?? 0}</div>
                           </div>
                         </div>
                         <div>
@@ -1215,35 +1371,37 @@ export default function DoctorDietGenerator() {
                             Vitamins
                           </div>
                           <div className="flex flex-wrap gap-1 mt-1">
-                            {m.vitamins.map((v: string) => (
-                              <Badge key={v} variant="secondary">
-                                {v}
-                              </Badge>
-                            ))}
+                            {Array.isArray(m?.vitamins) && m.vitamins.length > 0
+                              ? m.vitamins.map((v: string, vi: number) => (
+                                  <Badge key={`v-${vi}`} variant="secondary">{v}</Badge>
+                                ))
+                              : <span className="text-xs text-muted-foreground">None listed</span>
+                            }
                           </div>
                         </div>
                         <div>
                           <div className="text-xs text-muted-foreground">
                             Dosha
                           </div>
-                          <div>{m.ayur.dosha}</div>
+                          <div>{m?.ayur?.dosha || "N/A"}</div>
                         </div>
                         <div>
                           <div className="text-xs text-muted-foreground">
                             Rasa
                           </div>
-                          <div>{m.ayur.rasa}</div>
+                          <div>{m?.ayur?.rasa || "N/A"}</div>
                         </div>
                         <div>
                           <div className="text-xs text-muted-foreground">
                             Properties
                           </div>
                           <div className="flex flex-wrap gap-1 mt-1">
-                            {m.ayur.properties.map((p: string) => (
-                              <Badge key={p} variant="secondary">
-                                {p}
-                              </Badge>
-                            ))}
+                            {Array.isArray(m?.ayur?.properties) && m.ayur.properties.length > 0
+                              ? m.ayur.properties.map((p: string, pi: number) => (
+                                  <Badge key={`p-${pi}`} variant="secondary">{p}</Badge>
+                                ))
+                              : <span className="text-xs text-muted-foreground">None listed</span>
+                            }
                           </div>
                         </div>
                       </div>
@@ -1254,6 +1412,7 @@ export default function DoctorDietGenerator() {
             </DialogContentComp>
           </DialogComp>
         </>
+        </PlanErrorBoundary>
       )}
 
       <div className="mt-4">

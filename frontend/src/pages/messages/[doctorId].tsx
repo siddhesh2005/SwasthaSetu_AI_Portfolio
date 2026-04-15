@@ -28,59 +28,82 @@ export default function DoctorChat() {
   // Get the current doctor's details
   const doctor = doctors.find(d => d.id === doctorId);
 
-  // Simulate loading messages
-  useEffect(() => {
+  // Fetch message history
+  const fetchMessages = async (silent = false) => {
     if (!doctorId || !currentUser) return;
+    try {
+      if (!silent) setIsLoading(true);
+      const res = await fetch(`/api/messages/history/${doctorId}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('app:token')}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        // Map backend format to frontend format
+        const mappedMessages: Message[] = data.map((msg: any) => ({
+          id: msg._id,
+          text: msg.content,
+          sender: msg.senderId === currentUser.id ? 'user' : 'doctor',
+          timestamp: new Date(msg.createdAt),
+        }));
+        setMessages(mappedMessages);
 
-    // Simulate API call to fetch messages
-    const timer = setTimeout(() => {
-      // Mock messages for demo
-      const mockMessages: Message[] = [
-        {
-          id: '1',
-          text: 'Hello! How can I help you today?',
-          sender: 'doctor',
-          timestamp: new Date(Date.now() - 3600000), // 1 hour ago
-        },
-        {
-          id: '2',
-          text: 'I was wondering about my recent diet plan.',
-          sender: 'user',
-          timestamp: new Date(Date.now() - 1800000), // 30 minutes ago
-        },
-      ];
-      
-      setMessages(mockMessages);
-      setIsLoading(false);
-    }, 500);
+        // Mark as read after fetching
+        fetch(`/api/messages/read/${doctorId}`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${localStorage.getItem('app:token')}` }
+        });
+      }
+    } catch (error) {
+      console.error('Failed to fetch messages:', error);
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
+  };
 
-    return () => clearTimeout(timer);
+  useEffect(() => {
+    fetchMessages();
+
+    // Start polling for new messages every 5 seconds
+    const interval = setInterval(() => {
+      fetchMessages(true);
+    }, 5000);
+
+    return () => clearInterval(interval);
   }, [doctorId, currentUser]);
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!message.trim() || !currentUser || !doctor) return;
 
-    const newMessage: Message = {
-      id: Date.now().toString(),
-      text: message,
-      sender: 'user',
-      timestamp: new Date(),
-    };
-
-    setMessages(prev => [...prev, newMessage]);
+    const textToSend = message;
     setMessage('');
 
-    // Simulate doctor's response
-    setTimeout(() => {
-      const reply: Message = {
-        id: (Date.now() + 1).toString(),
-        text: 'Thank you for your message. I will review your query and get back to you shortly.',
-        sender: 'doctor',
-        timestamp: new Date(),
-      };
-      setMessages(prev => [...prev, reply]);
-    }, 1000);
+    try {
+      const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('app:token')}`
+        },
+        body: JSON.stringify({
+          receiverId: doctorId,
+          receiverModel: 'Doctor',
+          content: textToSend
+        })
+      });
+
+      if (res.ok) {
+        const newMessage = await res.json();
+        setMessages(prev => [...prev, {
+          id: newMessage._id,
+          text: newMessage.content,
+          sender: 'user',
+          timestamp: new Date(newMessage.createdAt)
+        }]);
+      }
+    } catch (error) {
+      console.error('Failed to send message:', error);
+    }
   };
 
   if (!currentUser) {

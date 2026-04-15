@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from "react";
+import { useMemo, useState, useCallback, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useAppState } from "@/context/app-state";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -111,6 +111,36 @@ export default function DoctorPatientView() {
   const [showPrescriptionDialog, setShowPrescriptionDialog] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState<MedicalDocument | null>(null);
   const [showDocumentViewer, setShowDocumentViewer] = useState(false);
+  const [backendReq, setBackendReq] = useState<any>(null);
+  const [isLoadingPatient, setIsLoadingPatient] = useState(true);
+
+  // Fetch patient from backend
+  useEffect(() => {
+    const fetchPatient = async () => {
+      try {
+        setIsLoadingPatient(true);
+        const response = await fetch(
+          `http://localhost:8000/api/consultation-requests/${id}`
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+          setBackendReq(data.data);
+        } else {
+          setBackendReq(null);
+        }
+      } catch (error) {
+        console.error("Error fetching patient:", error);
+        setBackendReq(null);
+      } finally {
+        setIsLoadingPatient(false);
+      }
+    };
+
+    if (id) {
+      fetchPatient();
+    }
+  }, [id]);
   
   // Sample documents data - in a real app, this would come from an API
   const sampleDocuments: MedicalDocument[] = [
@@ -184,8 +214,41 @@ export default function DoctorPatientView() {
   
   const chartData = useMemo(() => generateChartData(), [generateChartData]);
 
-  // Find the current request
-  const req = useMemo(() => requests.find((r) => r.id === id), [requests, id]);
+  // Find the current request - try backend first, then fallback to mock data
+  const req = useMemo(() => {
+    // If we have a backend request, transform it to match our interface
+    if (backendReq) {
+      return {
+        id: backendReq._id,
+        userId: backendReq.patientId._id,
+        doctorId: backendReq.doctorId._id,
+        status: backendReq.status,
+        patientName: backendReq.patientId.name,
+        patientDosha: backendReq.patientId.dosha,
+        patientProfile: {
+          id: backendReq.patientId._id,
+          name: backendReq.patientId.name,
+          age: backendReq.patientId.age,
+          gender: backendReq.patientId.gender,
+          dosha: backendReq.patientId.dosha,
+          height: backendReq.patientId.height,
+          weight: backendReq.patientId.weight,
+          phone: backendReq.patientId.contact,
+          address: backendReq.patientId.address?.city || "",
+          emergencyContact: "",
+          medicalHistory: backendReq.patientId.diseases?.join(", ") || "",
+          allergies: backendReq.patientId.allergies?.join(", ") || "",
+          medications: "",
+          lifestyle: "",
+          sleepPattern: "",
+          habits: "",
+          dob: backendReq.patientId.dob,
+        }
+      };
+    }
+    // Fallback to mock data
+    return requests.find((r) => r.id === id);
+  }, [backendReq, requests, id]);
   
   // Normalize patient profile
   const profile = useMemo<PatientProfile | null>(() => {
@@ -229,11 +292,23 @@ export default function DoctorPatientView() {
     return Math.round(total / chartData.length);
   }, [chartData]);
 
+  if (isLoadingPatient) {
+    return (
+      <div className="container mx-auto p-6">
+        <div className="flex flex-col items-center justify-center min-h-[60vh]">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+          <p className="mt-4 text-muted-foreground">Loading patient profile...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!req || !profile) {
     return (
       <div className="container mx-auto p-6">
         <div className="flex flex-col items-center justify-center min-h-[60vh]">
           <h2 className="text-2xl font-bold text-muted-foreground">Patient not found</h2>
+          <p className="text-sm text-muted-foreground mt-2">Patient ID: {id}</p>
           <Button className="mt-4" onClick={() => navigate(-1)}>
             <ArrowLeft className="h-4 w-4 mr-2" /> Go Back
           </Button>
@@ -283,7 +358,10 @@ export default function DoctorPatientView() {
               <Button 
                 size="sm" 
                 className="bg-indigo-600 hover:bg-indigo-700 whitespace-nowrap"
-                onClick={() => navigate(`/doctor/generator/diet?patientId=${id}&patientName=${encodeURIComponent(profile.name)}&dosha=${profile.dosha || ''}`)}
+                onClick={() => {
+                  const patientRecordId = backendReq?.patientId?._id || id;
+                  navigate(`/doctor/generator/diet?patientId=${encodeURIComponent(patientRecordId)}&patientName=${encodeURIComponent(profile.name)}&dosha=${profile.dosha || ''}`);
+                }}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-2" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M9 4.804A7.968 7.968 0 005.5 4c-1.255 0-2.443.29-3.5.804v10A7.969 7.969 0 015.5 14c1.669 0 3.218.51 4.5 1.385V4.804zM11 15.384c1.282-.875 2.831-1.385 4.5-1.385 1.255 0 2.443.29 3.5.804v-10A7.968 7.968 0 0015.5 4c-1.67 0-3.218.51-4.5 1.385v9.999z" />
@@ -294,7 +372,11 @@ export default function DoctorPatientView() {
                 size="sm" 
                 variant="outline" 
                 className="border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-700 whitespace-nowrap"
-                onClick={() => navigate(`/doctor/generator/recipes?patientId=${id}&patientName=${encodeURIComponent(profile.name)}&dosha=${profile.dosha || ''}`)}
+                onClick={() => {
+                  const patientRecordId = backendReq?.patientId?._id || id;
+                  navigate(`/doctor/generator/recipes?patientId=${encodeURIComponent(patientRecordId)}&patientName=${encodeURIComponent(profile.name)}&dosha=${profile.dosha || ''}`);
+                }}
+                disabled={isLoadingPatient || !backendReq}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-2" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" />
@@ -306,7 +388,10 @@ export default function DoctorPatientView() {
                 size="sm" 
                 variant="outline" 
                 className="border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 whitespace-nowrap"
-                onClick={() => navigate(`/doctor/messages?patientId=${id}&patientName=${encodeURIComponent(profile.name)}`)}
+                onClick={() => {
+                  const patientRecordId = backendReq?.patientId?._id || id;
+                  navigate(`/doctor/messages?patientId=${encodeURIComponent(patientRecordId)}&patientName=${encodeURIComponent(profile.name)}`);
+                }}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-2" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M18 5v8a2 2 0 01-2 2h-2v2a2 2 0 01-2 2H8a2 2 0 01-2-2v-2H4a2 2 0 01-2-2V5a2 2 0 012-2h12a2 2 0 012 2zM8 7a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1zm5 1a1 1 0 10-2 0v6a1 1 0 102 0V8z" clipRule="evenodd" />

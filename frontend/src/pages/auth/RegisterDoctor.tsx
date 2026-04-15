@@ -85,38 +85,18 @@ export default function RegisterDoctor() {
   const [specialty, setSpecialty] = useState("");
   const [location, setLocation] = useState("");
   const [licenseNo, setLicenseNo] = useState("");
+  const [stateMedicalCouncil, setStateMedicalCouncil] = useState("");
+  const [registrationYear, setRegistrationYear] = useState("");
   const [bio, setBio] = useState("");
 
   const [error, setError] = useState<string | null>(null);
-  const [verifying, setVerifying] = useState(false);
-  const [verified, setVerified] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [success, setSuccess] = useState(false);
 
-  const canVerify = useMemo(() => licenseNo.trim().length >= 6, [licenseNo]);
   const canSubmit = useMemo(
-    () => !!name && !!email && !!password && !!hospital && !!licenseNo && verified,
-    [name, email, password, hospital, licenseNo, verified],
+    () => !!name && !!email && !!password && !!hospital && !!licenseNo && !!stateMedicalCouncil && !!registrationYear,
+    [name, email, password, hospital, licenseNo, stateMedicalCouncil, registrationYear],
   );
-
-  const onVerify = () => {
-    setError(null);
-    if (!canVerify) {
-      setError("Please enter a valid license number (min 6 characters)");
-      return;
-    }
-    setVerifying(true);
-    // Simulate async verification
-    setTimeout(() => {
-      const ok = /^[A-Za-z0-9-]{6,}$/.test(licenseNo.trim());
-      setVerified(ok);
-      setVerifying(false);
-      if (!ok)
-        setError(
-          "License verification failed. Check the number and try again.",
-        );
-    }, 1200);
-  };
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,7 +104,7 @@ export default function RegisterDoctor() {
     setIsLoading(true);
 
     if (!canSubmit) {
-      setError("Please complete the form and verify your license.");
+      setError("Please complete all required fields.");
       setIsLoading(false);
       return;
     }
@@ -144,10 +124,11 @@ export default function RegisterDoctor() {
           specialty,
           location,
           licenseNo,
+          stateMedicalCouncil,
+          registrationYear,
           bio,
         }),
       });
-
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to register.");
 
@@ -248,6 +229,14 @@ export default function RegisterDoctor() {
                     </div>
                   </motion.div>
                 )}
+
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg"
+                >
+                  <p className="text-sm text-blue-800"><b>Note:</b> Your credentials will be manually verified by our team within 24-48 hours against the National Medical Commission registry.</p>
+                </motion.div>
 
                 <form onSubmit={onSubmit} className="space-y-6">
                   {/* Personal Information */}
@@ -416,63 +405,79 @@ export default function RegisterDoctor() {
                       />
                     </motion.div>
 
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <motion.div
+                        variants={fieldVariants}
+                        initial="initial"
+                        animate="enter"
+                        custom={9}
+                        className="space-y-2"
+                      >
+                        <Label>Medical license number</Label>
+                        <Input
+                          value={licenseNo}
+                          onChange={(e) => setLicenseNo(e.target.value)}
+                          placeholder="e.g. IN-MED-123456"
+                          required
+                        />
+                      </motion.div>
+
+                      <motion.div
+                        variants={fieldVariants}
+                        initial="initial"
+                        animate="enter"
+                        custom={10}
+                        className="space-y-2"
+                      >
+                        <Label>Registration Year</Label>
+                        <Input
+                          type="number"
+                          value={registrationYear}
+                          onChange={(e) => setRegistrationYear(e.target.value)}
+                          placeholder="e.g. 2015"
+                          required
+                        />
+                      </motion.div>
+                    </div>
+
                     <motion.div
                       variants={fieldVariants}
                       initial="initial"
                       animate="enter"
-                      custom={9}
+                      custom={11}
                       className="space-y-2"
                     >
-                      <Label>Medical license number</Label>
-                      <div className="flex gap-3">
-                        <Input
-                          value={licenseNo}
-                          onChange={(e) => {
-                            setLicenseNo(e.target.value);
-                            setVerified(false);
-                          }}
-                          placeholder="e.g. IN-MED-123456"
-                          className="flex-1"
-                        />
-                        <Button
-                          type="button"
-                          onClick={onVerify}
-                          disabled={!canVerify || verifying}
-                          variant={verified ? "success" : "outline"}
-                          className="whitespace-nowrap"
-                        >
-                          {verifying ? (
-                            <>
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Verifying...
-                            </>
-                          ) : verified ? (
-                            <>
-                              <CheckCircle2 className="mr-2 h-4 w-4" />
-                              Verified
-                            </>
-                          ) : (
-                            "Verify License"
-                          )}
-                        </Button>
-                      </div>
-                      {verified && (
-                        <motion.div
-                          initial={{ opacity: 0, y: -10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          className="flex items-center gap-2 p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          License verified successfully. You can now submit the form.
-                        </motion.div>
-                      )}
+                      <Label>State Medical Council</Label>
+                      <Select
+                        value={stateMedicalCouncil}
+                        onValueChange={(v: any) => setStateMedicalCouncil(v)}
+                      >
+                        <option value="">Select State Council</option>
+                        <option value="Andhra Pradesh Medical Council">Andhra Pradesh</option>
+                        <option value="Assam Medical Council">Assam</option>
+                        <option value="Bihar Medical Council">Bihar</option>
+                        <option value="Chhattisgarh Medical Council">Chhattisgarh</option>
+                        <option value="Delhi Medical Council">Delhi</option>
+                        <option value="Gujarat Medical Council">Gujarat</option>
+                        <option value="Haryana Medical Council">Haryana</option>
+                        <option value="Karnataka Medical Council">Karnataka</option>
+                        <option value="Kerala Medical Council">Kerala</option>
+                        <option value="Madhya Pradesh Medical Council">Madhya Pradesh</option>
+                        <option value="Maharashtra Medical Council">Maharashtra</option>
+                        <option value="Punjab Medical Council">Punjab</option>
+                        <option value="Rajasthan Medical Council">Rajasthan</option>
+                        <option value="Tamil Nadu Medical Council">Tamil Nadu</option>
+                        <option value="Uttar Pradesh Medical Council">Uttar Pradesh</option>
+                        <option value="West Bengal Medical Council">West Bengal</option>
+                        <option value="Other">Other</option>
+                      </Select>
                     </motion.div>
 
                     <motion.div
                       variants={fieldVariants}
                       initial="initial"
                       animate="enter"
-                      custom={10}
+                      custom={12}
                       className="space-y-2"
                     >
                       <Label>Professional bio (optional)</Label>

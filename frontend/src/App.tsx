@@ -28,7 +28,7 @@ import Scan from "./pages/user/Scan.tsx";
 import UserProfile from "./pages/user/UserProfile.tsx";
 import { AppLayout } from "./components/app/Layout";
 import { AppStateProvider, useAppState } from "@/context/app-state";
-import { lazy, Suspense } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import RegisterUser from "./pages/auth/RegisterUser.tsx";
 import RegisterDoctor from "./pages/auth/RegisterDoctor.tsx";
 import Login from "./pages/auth/Login.tsx";
@@ -36,6 +36,7 @@ import TestRegistration from "./pages/auth/TestRegistration.tsx";
 const DoctorMessagesLazy = lazy(
   () => import("./pages/doctor/DoctorMessages.tsx"),
 );
+import AdminDashboard from "./pages/admin/AdminDashboard.tsx";
 
 const MessagesPageLazy = lazy(() => import("./pages/messages"));
 const DoctorChatLazy = lazy(() => import("./pages/messages/[doctorId]"));
@@ -43,8 +44,49 @@ const DoctorChatLazy = lazy(() => import("./pages/messages/[doctorId]"));
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { currentUser } = useAppState();
-  if (!currentUser) return <Navigate to="/" replace />;
+  const { currentUser, setCurrentUser } = useAppState();
+  const [isVerifying, setIsVerifying] = useState(true);
+
+  useEffect(() => {
+    const verifyUser = async () => {
+      const token = localStorage.getItem("app:token");
+      if (!token) {
+        setIsVerifying(false);
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/me", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          localStorage.removeItem("app:token");
+          localStorage.removeItem("app:currentUser");
+          setCurrentUser(null);
+        } else {
+          const data = await res.json();
+          setCurrentUser(data.user);
+          localStorage.setItem("app:currentUser", JSON.stringify(data.user));
+        }
+      } catch (err) {
+        console.error("Failed to verify authentication", err);
+      } finally {
+        setIsVerifying(false);
+      }
+    };
+
+    verifyUser();
+  }, [setCurrentUser]);
+
+  if (isVerifying) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-50">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-gray-200 border-t-gray-900"></div>
+      </div>
+    );
+  }
+
+  if (!currentUser || !localStorage.getItem("app:token")) return <Navigate to="/login" replace />;
   return <>{children}</>;
 };
 
@@ -58,6 +100,23 @@ const DoctorGuard: React.FC = () => {
   const { currentUser } = useAppState();
   if (currentUser?.role !== "doctor")
     return <Navigate to="/dashboard" replace />;
+  return <Outlet />;
+};
+
+const VerifiedDoctorGuard: React.FC = () => {
+  const { currentUser } = useAppState();
+  // Safe default: if verified field doesn't exist yet, we assume false to be safe,
+  // but if we are just testing, let's treat truthy. In our new backend it's explicit boolean.
+  if (currentUser?.role === "doctor" && !currentUser?.verified) {
+    return <Navigate to="/doctor/profile" replace />;
+  }
+  return <Outlet />;
+};
+
+const AdminGuard: React.FC = () => {
+  const { currentUser } = useAppState();
+  if (currentUser?.role !== "admin")
+    return <Navigate to="/login" replace />;
   return <Outlet />;
 };
 
@@ -99,27 +158,35 @@ const AppRoutes = () => (
         />
       </Route>
       <Route element={<DoctorGuard />}>
-        <Route path="/doctor" element={<DoctorDashboard />} />
-        <Route path="/doctor/patients" element={<DoctorPatients />} />
-        <Route path="/doctor/patients/add" element={<AddPatient />} />
-        <Route path="/doctor/patients/:id" element={<DoctorPatientView />} />
+        {/* Profile is accessible even to unverified doctors */}
         <Route path="/doctor/profile" element={<DoctorProfile />} />
-        <Route
-          path="/doctor/generator/diet"
-          element={<DoctorDietGenerator />}
-        />
-        <Route
-          path="/doctor/generator/recipes"
-          element={<DoctorRecipeGenerator />}
-        />
-        <Route
-          path="/doctor/messages"
-          element={
-            <Suspense fallback={null}>
-              <DoctorMessagesLazy />
-            </Suspense>
-          }
-        />
+
+        {/* Other dashboard routes require the doctor to be verified */}
+        <Route element={<VerifiedDoctorGuard />}>
+          <Route path="/doctor" element={<DoctorDashboard />} />
+          <Route path="/doctor/patients" element={<DoctorPatients />} />
+          <Route path="/doctor/patients/add" element={<AddPatient />} />
+          <Route path="/doctor/patients/:id" element={<DoctorPatientView />} />
+          <Route
+            path="/doctor/generator/diet"
+            element={<DoctorDietGenerator />}
+          />
+          <Route
+            path="/doctor/generator/recipes"
+            element={<DoctorRecipeGenerator />}
+          />
+          <Route
+            path="/doctor/messages"
+            element={
+              <Suspense fallback={null}>
+                <DoctorMessagesLazy />
+              </Suspense>
+            }
+          />
+        </Route>
+      </Route>
+      <Route element={<AdminGuard />}>
+        <Route path="/admin" element={<AdminDashboard />} />
       </Route>
     </Route>
     <Route path="*" element={<NotFound />} />

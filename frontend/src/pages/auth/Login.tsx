@@ -108,10 +108,13 @@ export function Login() {
     }
 
     try {
+      const adminEmail = "admin@swasta.com";
+      const payloadRole = email.toLowerCase() === adminEmail ? "admin" : role;
+
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, role }),
+        body: JSON.stringify({ email, password, role: payloadRole }),
       });
 
       const data = await res.json();
@@ -124,23 +127,29 @@ export function Login() {
       }
 
       localStorage.setItem("app:currentUser", JSON.stringify(data.user));
+      if (data.token) {
+        localStorage.setItem("app:token", data.token);
+      }
       setCurrentUser(data.user);
+      
+      setIsLoading(false);
+      
+      setTimeout(() => {
+        if (data.user?.role === "admin") {
+          window.location.assign("/admin");
+        } else if (data.user?.role === "doctor") {
+          window.location.assign("/doctor");
+        } else {
+          window.location.assign("/dashboard");
+        }
+      }, 100);
+      
     } catch (err) {
       setError("Failed to connect to the server.");
       setIsLoading(false);
       setShowModal(true);
       return;
     }
-
-    setIsLoading(false);
-
-    setTimeout(() => {
-      if (role === "doctor") {
-        window.location.assign("/doctor");
-      } else {
-        window.location.assign("/dashboard");
-      }
-    }, 100);
   }
 
 
