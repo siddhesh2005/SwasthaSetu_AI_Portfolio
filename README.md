@@ -2,9 +2,9 @@
 
 An AI-powered unified nutrition intelligence and patient care platform.
 
-**Maintained by:** Niranjan
+**Maintained by:** Siddhesh
 
-**GitHub:** [NIRANJAN23A](https://github.com/NIRANJAN23A)
+**GitHub:**  siddhesh2005 (https://github.com/siddhesh2005)
 
 ## Technology Stack
 - React and TypeScript
